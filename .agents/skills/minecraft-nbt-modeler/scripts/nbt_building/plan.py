@@ -270,7 +270,7 @@ def install_geometry(model,prefix,voxels):
         if p in owned and model.model.get(p)==value[0] and (p in model.walls)==value[1]:continue
         if not model.model.in_bounds(p):raise ValueError('生成构造越出完整画布')
         key=tuple(v//32 for v in p);groups.setdefault(key,{})[p]=value
-    identifiers=[]
+    placements=[]
     for key,group in sorted(groups.items()):
         origin=[v*32 for v in key];size=[min(32,model.model.size[i]-origin[i]) for i in range(3)]
         palette=sorted({value for value,_ in group.values()});indices={v:i for i,v in enumerate(palette)};operations=[]
@@ -278,9 +278,11 @@ def install_geometry(model,prefix,voxels):
             rows=[[*[p[i]-origin[i] for i in range(3)],indices[value]] for p,(value,is_wall) in sorted(group.items()) if is_wall==wall]
             if rows:operations.append(dict(kind='paste_component',label='建筑全局构造',classification='wall' if wall else 'body',lo=[0,0,0],hi=[v-1 for v in size],palette=palette,voxels=rows))
         name=prefix+'_'+'_'.join(map(str,key))
-        model.install(name,dict(tool='structure',arguments=dict(name='建筑构造',size=size,anchor=[0,0,0],operations=operations,max_changed_blocks=65536)),origin)
-        identifiers.append(name)
-    return identifiers
+        recipe=dict(tool='structure',arguments=dict(name='建筑构造',size=size,anchor=[0,0,0],operations=operations,max_changed_blocks=65536))
+        placements.append((name,recipe,dict(position=origin,quarter_turns=0,mirror=None)))
+    if placements:
+        model._install_grouped(placements)
+    return [name for name,_,_ in placements]
 
 
 def wrapped_recipe(workspace,part):

@@ -111,6 +111,8 @@ def stair_system(model, specification, budget):
                 voxels.setdefault(p,(material,False))
     railing=specification.get('railing')
     if railing:
+        from nbt_connections import DIRECTIONS, fence_attachment, pane_attachment
+
         if operation.get('mode','straight')!='straight':raise ValueError('当前自动护栏支持直梯；转弯梯请显式设计平台护栏')
         material=state(railing['state']);kerb=full(railing.get('kerb_material',operation.get('state','stone_bricks')))
         name,props=effective(material)
@@ -126,9 +128,15 @@ def stair_system(model, specification, budget):
                 voxels.setdefault((p[0],p[1]-1,p[2]),(kerb,False))
         for p in rail_points:
             connections={}
-            for direction,(dx,dz) in dict(north=(0,-1),east=(1,0),south=(0,1),west=(-1,0)).items():
-                neighbor=(p[0]+dx,p[1],p[2]+dz)
+            for direction,(dx,dy,dz) in DIRECTIONS.items():
+                neighbor=(p[0]+dx,p[1]+dy,p[2]+dz)
                 connected=neighbor in rail_points or voxels.get(neighbor,(None,))[0]==kerb
+                if neighbor not in rail_points:
+                    host=voxels[neighbor][0] if neighbor in voxels else model.get(neighbor)
+                    attachment=(fence_attachment(host,material,direction) if name.endswith('_fence')
+                                else pane_attachment(host,direction) if name=='minecraft:iron_bars' else None)
+                    if attachment is not None:
+                        connected=attachment
                 connections[direction]=('low' if connected else 'none') if name.endswith('_wall') else str(connected).lower()
             if name.endswith('_wall'):connections['up']='true'
             voxels[p]=(state(dict(Name=name,Properties=dict(props,**connections))),False)
@@ -143,6 +151,13 @@ def stair_system(model, specification, budget):
             else:raise ValueError('梯段附属构造占用已有方块：'+str(p))
     candidate=Volume(model.size);candidate.blocks=dict(model.blocks)
     for p,(value,_) in voxels.items():candidate.put(p,value)
+    if railing and name.endswith('_wall'):
+        from nbt_building.wall_states import resolve_generated_wall
+
+        for p in sorted(rail_points,key=lambda position:(-position[1],position)):
+            value=resolve_generated_wall(candidate,p)
+            voxels[p]=(value,False)
+            candidate.put(p,value)
     if foundation is not None:
         from nbt_collision import _Space
         support_space=_Space(model)

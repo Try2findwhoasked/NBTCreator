@@ -10,8 +10,8 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'.agents/skills/minecraft-nbt-modeler/scripts'))
 from nbt_project.architect import dispatch
-from nbt_building.plan import fingerprint,normalize,resolve
-from nbt_composition.working_model import WorkingModel,file_hash
+from nbt_building.plan import fingerprint,install_geometry,normalize,resolve
+from nbt_composition.working_model import ModelConflict,WorkingModel,file_hash
 
 
 def box_part(identifier,lo,size,role='structure',material='structure'):
@@ -484,6 +484,22 @@ class ArchitectureWorkflow(unittest.TestCase):
         model=WorkingModel.open(self.workspace,result['saved']['source'])
         model.instances['part_left']['recipe']['arguments']['graph']['objects'][0]['recipe']['arguments']['size'][1]=6
         with self.assertRaisesRegex(ValueError,'DESIGN_INVALID'):model.validate()
+
+    def test_generated_railing_is_checked_across_partition_seams(self):
+        model = WorkingModel(self.workspace, (36, 6, 8))
+        first = 'minecraft:spruce_fence[east=true,north=false,south=false,waterlogged=false,west=false]'
+        second = 'minecraft:spruce_fence[east=false,north=false,south=false,waterlogged=false,west=true]'
+        positions = {(31, 2, 4): (first, False), (32, 2, 4): (second, False)}
+        wrong = {**positions, (32, 2, 4): (second.replace('west=true', 'west=false'), False)}
+        with self.assertRaises(ModelConflict) as failure:
+            install_geometry(model, 'rail', wrong)
+        self.assertEqual(failure.exception.code, 'FENCE_UPDATE_DRIFT')
+        self.assertFalse(model.model.blocks)
+        self.assertFalse(model.instances)
+
+        self.assertEqual(install_geometry(model, 'rail', positions), ['rail_0_0_0', 'rail_1_0_0'])
+        self.assertEqual(model.model.get((31, 2, 4)), first)
+        self.assertEqual(model.model.get((32, 2, 4)), second)
 
     def test_stair_support_and_railing_are_real_geometry_and_rechecked_after_edits(self):
         spec=plan();spec['stairs'][0]['railing']=dict(state='spruce_fence',kerb_material='stone_bricks')

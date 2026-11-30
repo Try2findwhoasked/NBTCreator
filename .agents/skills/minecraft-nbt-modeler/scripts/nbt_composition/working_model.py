@@ -293,24 +293,26 @@ class WorkingModel:
             raise ModelConflict('RESERVED_SPACE', [dict(pos=list(conflict))])
         return candidate, walls, difference, total
 
-    def _commit_edits(self, edits, instances=None, *, placement_owner=None):
+    def _commit_edits(self, edits, instances=None, *, placement_owner=None, placement_origins=None):
         """Check every expected old state, then swap one complete candidate."""
         staged = self._stage_edits(edits)
         candidate, walls, _, _ = staged
-        proof = self._placement_neighbour_checks(candidate, edits, placement_owner) if placement_owner else {}
+        if placement_owner:
+            placement_origins = {point(row['pos']): placement_owner for row in edits
+                                 if row['before'][0] != row['after'][0]}
+        proof = self._placement_neighbour_checks(candidate, placement_origins) if placement_origins else {}
         self._check_edit_policies(candidate, walls, self.instances if instances is None else instances)
         result = self._adopt_edits(staged, instances)
         if proof:
             result['placement_neighbours'] = proof
         return result
 
-    def _placement_neighbour_checks(self, candidate, edits, owner):
+    def _placement_neighbour_checks(self, candidate, origins):
         from nbt_building.stair_states import audit_stair_updates
         from nbt_building.wall_states import audit_wall_updates
         from nbt_connections import audit_fence_updates, audit_pane_updates
         from nbt_building.fixture_support import FixtureSupportBaseline
 
-        origins = {point(row['pos']): owner for row in edits if row['before'][0] != row['after'][0]}
         result = {}
         for key, code, audit in (('stairs', 'STAIR_UPDATE_DRIFT', audit_stair_updates),
                                  ('panes', 'PANE_UPDATE_DRIFT', audit_pane_updates),
@@ -423,14 +425,26 @@ class WorkingModel:
         return values, compiled
 
     def install(self, identifier, recipe, position, *, quarter_turns=0, mirror=None, overwrite=False):
-        if not isinstance(identifier, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', identifier) or identifier in self.instances:
-            raise ValueError('实例ID无效或已存在')
+        transform = dict(position=list(point(position)), quarter_turns=quarter_turns, mirror=mirror)
+        return self._install_grouped([(identifier, recipe, transform)], overwrite=overwrite)
+
+    def _install_grouped(self, placements, *, overwrite=False):
+        """Validate the final neighbourhood of one generated placement, including partition seams."""
         if type(overwrite) is not bool:
             raise ValueError('覆盖开关须为布尔值')
-        transform = dict(position=list(point(position)), quarter_turns=quarter_turns, mirror=mirror)
-        values, compiled = self._compile(recipe, transform)
-        instance, edits = self._install_rows(identifier, recipe, transform, values, compiled, self._owned_positions(), overwrite)
-        return self._commit_edits(edits, self.instances | {identifier: instance}, placement_owner=identifier)
+        instances = dict(self.instances)
+        occupied = self._owned_positions()
+        edits, origins = [], {}
+        for identifier, recipe, transform in placements:
+            if not isinstance(identifier, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', identifier) or identifier in instances:
+                raise ValueError('实例ID无效或已存在')
+            values, compiled = self._compile(recipe, transform)
+            instance, rows = self._install_rows(identifier, recipe, transform, values, compiled, occupied, overwrite)
+            instances[identifier] = instance
+            occupied.update((point(row['pos']), identifier) for row in instance['baseline'] if row['owned'])
+            origins.update((point(row['pos']), identifier) for row in rows if row['before'][0] != row['after'][0])
+            edits.extend(rows)
+        return self._commit_edits(edits, instances, placement_origins=origins)
 
     def _owned_positions(self):
         return {point(row['pos']): name for name, item in self.instances.items() for row in item['baseline'] if row['owned']}

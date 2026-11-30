@@ -84,6 +84,19 @@ def _expected(model,saved,neighbors,changed_sides,ceiling_position,*,get=None):
     return dict(arms,up=str(post).lower())
 
 
+def resolve_generated_wall(model, pos):
+    """Fill known connections for a newly generated wall against the host geometry."""
+    value = model.get(pos)
+    saved = _explicit_wall(value)
+    if saved is None:
+        return value
+    expected = _expected(model, saved, _neighbors(pos), DIRECTIONS, above(pos))
+    if expected is None:
+        return value
+    name, props = effective(value)
+    return normalize(dict(Name=name, Properties=dict(props, **expected)))
+
+
 def audit_wall_updates(before,after,changes,*,visible=None,require_proof=()):
     changed = {pos for pos in changes if before.get(pos)!=after.get(pos)}
     active = changed|{q for p in changed for q in _neighbors(p).values()}
