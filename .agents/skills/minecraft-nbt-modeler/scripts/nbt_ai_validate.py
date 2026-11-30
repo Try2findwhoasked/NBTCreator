@@ -79,7 +79,8 @@ def validate(request):
             if required:raise ValueError('明确构造要求缺少可核验的操作')
             return dict(block_states=True,geometry='no_operations',nbt_exported=False)
         local=compile_operations(operations,[0,0,0],hi,size,context['allow_overwrite'])
-        if not required and any(op['kind'] not in {'box','hollow_box','beam','frame','geometry','auto_stairs','auto_roof','replace'}
+        if not required and any(op['kind'] not in {'box','hollow_box','beam','frame','geometry','auto_stairs',
+                                                 'auto_roof','pendant_lights','replace'}
                for op in local if op.get('enabled',True)):
             return dict(block_states=True,geometry='requires_target_preview',nbt_exported=False)
         baseline=Volume(size);walls=set()

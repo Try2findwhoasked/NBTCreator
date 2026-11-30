@@ -695,6 +695,23 @@ class ArchitectureWorkflow(unittest.TestCase):
         model.model.put((19, 3, 6), 'glass')
         self.assertEqual(check_use_face(model, model.architecture, _Space(model.model), stop)['reason'], 'approach_obstructed')
 
+    def test_location_trace_detects_a_thin_corner_crossed_between_samples(self):
+        from nbt_assembly import Volume
+        from nbt_building.intent import visible_location
+        model = Volume([12, 8, 12])
+        model.put((5, 3, 5), 'spruce_trapdoor[facing=south,open=true]')
+        eye, aim = [1.5, 3.75, 7.4275], [9.5, 3.75, 3.4275]
+        trace = visible_location(model, eye, aim, aim, 60)
+        self.assertEqual(trace['blocker'], [5, 3, 5])
+        self.assertFalse(trace['uncertain'])
+        model.put((5, 3, 5), 'spruce_trapdoor[facing=north,open=true]')
+        self.assertTrue(visible_location(model, eye, aim, aim, 60)['passed'])
+        model.put((5, 3, 5), 'lectern[facing=north]')
+        eye, aim = [5.5, 4.05, 3.5], [5.5, 4.05, 8.5]
+        trace = visible_location(model, eye, aim, aim, 60)
+        self.assertEqual(trace['blocker'], [5, 3, 5])
+        self.assertAlmostEqual(trace['hit_distance'], 1.5 + .6041666875)
+
     def test_location_coverage_requires_the_assigned_image_observation(self):
         from nbt_building.intent import observed_locations, visible_location
         from nbt_assembly import Volume

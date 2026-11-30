@@ -59,6 +59,7 @@ npm ci --prefix .agents/skills/minecraft-nbt-modeler/assets/viewer
 - `up`：默认[0,1,0]；垂直俯视需换成不平行于视线的向上向量，如[0,0,-1]。eye/target不能重合。
 - `fov`：垂直视场角，默认60°，范围10～120°。
 - `lighting`：day/night，默认day；`layer`：all/body/walls，默认all。walls/body需要源主模型中声明的墙mask，工具不自动识别墙。
+- `lighting_options` 可单独设置 `{"emissive_scale":0.5}`，按比例调节预览灯具照到周边方块的光。范围为 0 至 2，1 对应当前日间或夜间预设。相机和图片元数据均记录显式值。对比两版材料时为两边使用相同尺度。
 - `cuts`：可选整数方块边界剖切列表，axis为x/y/z，removed_side为above/below。above移除坐标大于等于position的方块，below移除小于position的方块；多个剖面累加。`side`为兼容别名。
 - `cut_y`：可选的最大保留方块层，含该层，相当于Y轴position=cut_y+1的above剖切。
 

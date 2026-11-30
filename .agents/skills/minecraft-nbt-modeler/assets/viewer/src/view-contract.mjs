@@ -27,13 +27,20 @@ export function cameraView(view) {
 }
 
 export function lightingOptions(value){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='background,direction,exposure,temperature_kelvin')throw new Error('lighting_options requires direction, temperature_kelvin, background and exposure')
+  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid lighting_options')
+  const {emissive_scale,...sunlight}=value
+  const local=Object.hasOwn(value,'emissive_scale')
+  if(local&&(!Number.isFinite(emissive_scale)||emissive_scale<0||emissive_scale>2))throw new Error('emissive_scale must be 0..2')
+  const localOptions=local?{emissive_scale}:{}
+  const keys=Object.keys(sunlight).sort().join(',')
+  if(!keys&&local)return localOptions
+  if(keys!=='background,direction,exposure,temperature_kelvin')throw new Error('lighting_options requires direction, temperature_kelvin, background and exposure for sunlight overrides')
   const direction=vector(value.direction,'lighting direction'),background=vector(value.background,'background')
   if(direction.some(v=>Math.abs(v)>1e6)||Math.hypot(...direction)<1e-5)throw new Error('lighting direction must be nonzero and bounded')
   if(background.some(v=>v<0||v>1))throw new Error('background RGB must be 0..1')
   if(!Number.isFinite(value.temperature_kelvin)||value.temperature_kelvin<1000||value.temperature_kelvin>40000)throw new Error('temperature_kelvin must be 1000..40000')
   if(!Number.isFinite(value.exposure)||value.exposure<.1||value.exposure>4)throw new Error('exposure must be .1..4')
-  return {direction,temperature_kelvin:value.temperature_kelvin,background,exposure:value.exposure}
+  return {direction,temperature_kelvin:value.temperature_kelvin,background,exposure:value.exposure,...localOptions}
 }
 
 export function normalizeView(view, size, index = 0) {

@@ -35,7 +35,11 @@ def new_package(key, parent, binding, write, read, protected, **spec):
 
 
 def public_package(package):
-    result = protocol.redact({key: value for key, value in package.items() if key not in ('read_key', 'claim_key', 'candidate')})
+    result = protocol.redact({key: value for key, value in package.items()
+                              if key not in ('read_key', 'claim_key', 'candidate', 'supervision')})
+    if 'supervision' in package:
+        from nbt_agent.authoring_supervision import summary
+        result['supervision'] = summary(package)
     if result['status'] == 'in_progress':
         result['status'] = 'claimed'
     return result
@@ -73,7 +77,7 @@ def issue_package(workspace, run, request):
     issued = []
     component_ids = {row['id'] for package in run['packages'].values() for row in package.get('components', [])}
     for spec in raw:
-        fields(spec, 'id write_boxes read_boxes protected_boxes components expected_views interfaces reference_refs goal required_checks required_pages')
+        fields(spec, 'id write_boxes read_boxes protected_boxes components expected_views interfaces reference_refs goal required_checks required_pages detail_checks')
         key = identifier(spec['id'])
         if key in run['packages']:
             protocol.error('PACKAGE_EXISTS', '工作包 ID 已存在', details={'id': key})
@@ -123,6 +127,12 @@ def issue_package(workspace, run, request):
         new = new_package(key, parent, run['baseline'], write, read, protected,
                           components=components, interfaces=interfaces, expected_views=views,
                           reference_refs=refs, goal=goal, required_checks=checks, required_pages=pages)
+        if 'detail_checks' in spec:
+            from nbt_building.detail_requirements import compile_detail_checks
+            if parent['depth'] != 2:
+                raise ValueError('构件复验须在第三级工作包登记')
+            compile_detail_checks(spec['detail_checks'], write, read, model_box)
+            new['detail_checks'] = spec['detail_checks']
         new['claim_key'] = uuid4().hex
         siblings.append(new)
         run['packages'][key] = new
@@ -159,8 +169,10 @@ def reissue_package(workspace, run, request):
 
 
 def read_fingerprint(package):
-    return protocol.fingerprint('authoring_context', [package['id'], package['revision'], package['source_binding'],
-                                                     package['read_boxes']])
+    values = [package['id'], package['revision'], package['source_binding'], package['read_boxes']]
+    if package.get('detail_checks'):
+        values.append(package['detail_checks'])
+    return protocol.fingerprint('authoring_context', values)
 
 
 def page_proof(package, read_sha256, page, content_sha256):
@@ -253,17 +265,68 @@ def submit_patch(workspace, run, request):
                 raise ValueError('补丁值须为 [方块状态, 墙层]，空气为 [minecraft:air, false]')
         positions.add(pos)
     from nbt_composition.change_policy import ChangePolicyError
+    before = working.model
     try:
         working.patch(patches)
     except ChangePolicyError as exc:
         protocol.error(exc.kind, str(exc), details={'total': exc.total, 'positions': list(exc.positions)[:32]})
+    from nbt_agent.authoring_supervision import verify_submission
+    supervision = verify_submission(workspace, package, request, patches)
+    from nbt_building.detail_requirements import enforce_detail_checks
+    from nbt_building.detail_bearing import enforce_bearing
+    from nbt_building.fixture_support import enforce_fixture_support
+    from nbt_building.stair_states import enforce_stair_updates
+    from nbt_building.wall_states import enforce_wall_updates
+    from nbt_connections import enforce_fence_updates, enforce_pane_updates
+    origins = dict.fromkeys(positions, package['id'])
+    stairs = enforce_stair_updates(before, working.model, origins, read_boxes=package['read_boxes'])
+    detail_checks = enforce_detail_checks(package, before, working.model,start=working.context.get('start'))
+    panes = enforce_pane_updates(before, working.model, origins, read_boxes=package['read_boxes'])
+    fences = enforce_fence_updates(before, working.model, origins, read_boxes=package['read_boxes'])
+    wall_updates = enforce_wall_updates(before,working.model,origins,read_boxes=package['read_boxes'])
+    bearing = enforce_bearing(before, working.model, origins, read_boxes=package['read_boxes'])
+    fixtures = enforce_fixture_support(before, working.model, origins, start=working.context.get('start'),
+                                       read_boxes=package['read_boxes'])
     candidate = dict(package_id=package['id'], package_revision=package['revision'], read_sha256=request['read_sha256'],
                      patches=patches, components=completed, evidence=request.get('evidence', []),
                      read_pages=sorted(receipt['page'] for receipt in request.get('page_receipts', [])))
+    if supervision:
+        candidate['supervision'] = supervision
+    if detail_checks:
+        candidate['detail_checks'] = detail_checks
+    if stairs:
+        candidate['stair_updates'] = stairs
+    if panes:
+        candidate['pane_updates'] = panes
+    if fences:
+        candidate['fence_updates'] = fences
+    if wall_updates:
+        candidate['wall_updates'] = wall_updates
+    if bearing:
+        candidate['detail_bearing'] = bearing
+    if fixtures:
+        candidate['fixture_support'] = fixtures
     checksum = protocol.fingerprint('patch_candidate', candidate)
     package.update(status='submitted', candidate=candidate, candidate_sha256=checksum)
     package.pop('lease', None)
-    return dict(package_id=package['id'], status='submitted', candidate_sha256=checksum, changed_positions=len(positions))
+    result = dict(package_id=package['id'], status='submitted', candidate_sha256=checksum, changed_positions=len(positions))
+    if supervision:
+        result['supervision'] = supervision
+    if detail_checks:
+        result['detail_checks'] = detail_checks
+    if stairs:
+        result['stair_updates'] = stairs
+    if panes:
+        result['pane_updates'] = panes
+    if fences:
+        result['fence_updates'] = fences
+    if wall_updates:
+        result['wall_updates'] = wall_updates
+    if bearing:
+        result['detail_bearing'] = bearing
+    if fixtures:
+        result['fixture_support'] = fixtures
+    return result
 
 
 def dispatch(workspace, run, action, request):

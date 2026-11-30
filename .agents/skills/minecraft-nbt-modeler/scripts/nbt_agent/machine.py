@@ -20,11 +20,14 @@ def dispatch(workspace,request,*,session=None):
             if isinstance(params,dict):
                 params=dict(params)
                 if any(key in params and params[key]!=session.get(key) for key in ('batch_id','run_id')):protocol.error('PACKAGE_ACCESS_DENIED','请求不属于当前会话的制作运行')
-                for key in ('batch_id','run_id','package_id','package_revision','lease_token','fence'):
+                binding_keys = ('batch_id', 'run_id', 'package_id', 'package_revision')
+                if 'participant' not in session:
+                    binding_keys += ('lease_token', 'fence')
+                for key in binding_keys:
                     if key in definition['fields'] and key in session:params.setdefault(key,session[key])
                 if method in ('authoring.issue','authoring.reissue'):params.setdefault('parent_id',session.get('package_id'))
         if not isinstance(params,dict) or set(params)-set(definition['fields']) or any(key not in params for key in definition['required']):protocol.error('INVALID_REQUEST','参数缺失或包含未知字段',details={'required':definition['required'],'allowed':list(definition['fields'])})
-        kinds={'string':str,'integer':int,'object':dict,'array':list}
+        kinds={'string':str,'integer':int,'object':dict,'array':list,'boolean':bool}
         for key,value in params.items():
             if type(value) is not kinds[definition['fields'][key]]:protocol.error('INVALID_REQUEST','参数类型无效：'+key)
         if definition['mutation'] and not request_id:protocol.error('REQUEST_ID_REQUIRED','写操作必须提供稳定 request_id；重试使用原编号和原参数')

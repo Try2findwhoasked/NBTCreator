@@ -79,7 +79,7 @@ Agent 把自然语言设计转为以下数据，而不是直接猜一串工具�
 | --- | --- |
 | `requirements` | 需求文字、来源与理由，关联 `spaces`、`parts` 和 `review_locations` 的稳定 ID。检查引用及实际构件存在，文字含义仍由 Agent 对照模型与图片复核。 |
 | `activities` | 使用者、活动目的，以及按顺序排列的空间与实际脚位。逐段检查真实玩家碰撞通路，核对每个停靠点位于相应空间。搬运尺寸、服务关系及隐私要求另作设计判断。 |
-| `review_locations` | 本次需要看清的门口、梯口、路口、操作面、顶构或檐角，记录全局观察目标与可覆盖它的机位。审阅包检查取景与采样遮挡，观察记录关联实际图片和位置 ID。 |
+| `review_locations` | 本次需要看清的门口、梯口、路口、操作面、顶构或檐角，记录全局观察目标与可覆盖它的机位。审阅包检查取景与目标点的遮挡，观察记录关联实际图片和位置 ID。 |
 
 自由脚本沿用同一对应关系，在已有 `design_review.json` 中保存即可。可执行方案中的活动停靠点补充空间采样，按实际设计选取必要中间节点。局部修补之后重验受影响的完整活动顺序，包括门后、平台与梯段出口。
 
@@ -109,7 +109,7 @@ Agent 把自然语言设计转为以下数据，而不是直接猜一串工具�
 
 参考图驱动的方案把轮廓、体量比例、屋面、立面节奏与材料部位写成具体目标，再用方向接近的模型视图对照。尺寸及构件比例可使用已有规则。参考未展示的背面与室内记录设计补全的依据。
 
-审阅位置的 `position` 选在可见表面或门洞、梯口等可观察空气点上。观察记录中的 `locations` 只填写该图实际看清的位置 ID。`coverage_complete` 同时核对三层审阅和已声明位置的观察覆盖。采样可见度、图片存在和观察文字各自保留结果，最终由 Agent 实际看图判断构造、用途与风格。位置被遮挡或在画外时调整机位并新出图。细件因 `uncertain_collision` 无法自动确认时，实际看清后在对应图片的 `manual_locations` 填写位置 ID，并在 `note` 记录看到的细节。`observations_complete` 说明所有机位和声明位置均已记录实际观察，`coverage_complete` 仍核对自动取景与所需审阅层次。
+审阅位置的 `position` 选在可见表面或门洞、梯口等可观察空气点上。观察记录中的 `locations` 只填写该图实际看清的位置 ID。`coverage_complete` 同时核对三层审阅和已声明位置的观察覆盖。点位视线、图片存在和观察文字各自保留结果，最终由 Agent 实际看图判断构造、用途与风格。位置被遮挡或在画外时调整机位并新出图。细件因 `uncertain_collision` 无法自动确认时，实际看清后在对应图片的 `manual_locations` 填写位置 ID，并在 `note` 记录看到的细节。`observations_complete` 说明所有机位和声明位置均已记录实际观察，`coverage_complete` 仍核对自动取景与所需审阅层次。
 
 ## 共享参数与构造边界
 
@@ -264,7 +264,7 @@ python $nbt architect part-preflight --request preflight.json
 
 大型梁架只需看一处榫接时，可在构造或细节视角同时填写 `"target_part":"timber_frame"` 和 `"sample_box":{"lo":[13,2,5],"hi":[14,5,5]}`。盒坐标使用整栋模型的整数 XYZ，包含两端。取样只包括盒内属于该构件的实际方块，范围越界、倒置、缺少目标构件或交集为空会被拒绝。相机朝向、最低可见比例和审阅位置仍由原字段控制，盒外方块仍参与遮挡判断。用 `capabilities --architect-action plan-save --field plan.views.sample_box` 查看契约及完整机位例子。
 
-回执 `coverage.views[]` 给出取样范围、眼位、视锥覆盖与遮挡格。`coverage.review_locations[].candidates[].visibility` 给出目标方块、是否在已知实体内部及沿路遮挡。优先从可站脚位调整机位，将审阅位置放到实际可见表面前。静态通过后仍须查看真实出图并记录观察。
+回执 `coverage.views[]` 给出取样范围、眼位、视锥覆盖与遮挡格。`coverage.review_locations[].candidates[].visibility` 给出目标方块、是否在已知实体内部、首个遮挡方块及距离。点位视线使用穿过方块的线段与已知形状相交，遇到未知的细件形状保留不确定。优先从可站脚位调整机位，将审阅位置放到实际可见表面前。静态通过后仍须查看真实出图并记录观察。
 
 ```powershell
 $inspection = python $nbt control inspect --source $source | ConvertFrom-Json

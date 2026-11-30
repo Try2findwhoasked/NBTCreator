@@ -8,6 +8,8 @@ export const suites = {
   'agent-protocol': [python('-B', 'tests/engine/agent-protocol.py')],
   'authoring-run': [python('-B', 'tests/engine/authoring-run.py')],
   'authoring-delegation': [python('-B', 'tests/engine/authoring-delegation.py')],
+  'authoring-supervision': [buildWeb, python('-B', 'tests/engine/authoring-supervision.py')],
+  'facade-supervision': [buildWeb, python('-B', 'tests/engine/facade-supervision.py')],
   'authoring-merge': [python('-B', 'tests/engine/authoring-merge.py')],
   'authoring-review': [buildWeb, python('-B', 'tests/engine/authoring-review.py')],
   'authoring-workflow': [buildWeb, node('tests/desktop/authoring-workflow.mjs')],
@@ -320,6 +322,10 @@ export const suites = {
     python('-B', 'tests/engine/reference-views.py'),
     python('-B', 'tests/engine/blind-review.py'),
   ],
+  'detail-diagnostics': [buildWeb, python('-B', 'tests/engine/detail-diagnostics.py')],
+  'detail-search': [python('-B', 'tests/engine/detail-search.py')],
+  'detail-candidate-review': [python('-B', 'tests/engine/detail-candidate-review.py')],
+  'detail-study-events': [python('-B', 'tests/engine/detail-study-events.py')],
   'retrieval': [
     buildWeb,
     python('-B', 'tests/engine/retrieval.py'),
@@ -333,6 +339,7 @@ export const suites = {
     node('tests/desktop/auto-roads-desktop.mjs'),
   ],
   'roof-curves': [python('-B', 'tests/engine/roof-curves.py')],
+  'pendant-lights': [python('-B', 'tests/engine/pendant-lights.py')],
   'room-score': [
     buildWeb,
     python('tests/engine/room-score.py'),

@@ -22,13 +22,22 @@ def _cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b
 
 def _lighting(value):
     if value is None:return None
-    if not isinstance(value,dict) or set(value)!={'direction','temperature_kelvin','background','exposure'}:raise ValueError('光照参数字段无效')
+    if not isinstance(value,dict):raise ValueError('光照参数字段无效')
+    local={}
+    if 'emissive_scale' in value:
+        scale=value['emissive_scale']
+        if type(scale) not in (int,float) or not math.isfinite(scale) or not 0<=scale<=2:
+            raise ValueError('灯具溢光比例须为0至2')
+        local['emissive_scale']=scale
+    fields=set(value)-local.keys()
+    if not fields and local:return local
+    if fields!={'direction','temperature_kelvin','background','exposure'}:raise ValueError('光照参数字段无效')
     direction=value['direction'];background=value['background'];temperature=value['temperature_kelvin'];exposure=value['exposure']
     if not isinstance(direction,list) or len(direction)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e6 for v in direction) or math.hypot(*direction)<1e-5:raise ValueError('光照方向无效')
     if not isinstance(background,list) or len(background)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in background):raise ValueError('背景 RGB 无效')
     if type(temperature) not in (int,float) or not math.isfinite(temperature) or not 1000<=temperature<=40000:raise ValueError('色温须为1000至40000 K')
     if type(exposure) not in (int,float) or not math.isfinite(exposure) or not .1<=exposure<=4:raise ValueError('曝光须为0.1至4')
-    return dict(direction=list(direction),temperature_kelvin=temperature,background=list(background),exposure=exposure)
+    return dict(direction=list(direction),temperature_kelvin=temperature,background=list(background),exposure=exposure,**local)
 
 
 def _views(model,reference,lighting=None):

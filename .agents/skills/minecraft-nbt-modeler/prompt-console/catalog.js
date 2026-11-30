@@ -852,7 +852,25 @@ globalThis.NbtToolCatalog = {
         "overwrite": false,
         "max_writes": 4096
       },
-      "ridge_axis 仅控制 gable 和 gambrel 的屋脊。hip、dome、curved_hip 按足迹生成。curved_hip 使用 curve_power、eave_lift、corner_lift 调整曲面、起翘与翼角。用 architect part-preflight 的 underside_xz 按世界坐标查屋底，梁柱支承和密闭另验。"
+      "ridge_axis 控制 gable 和 gambrel 的屋脊。gable 使用 finish=half_steps 时，按实际半砖和楼梯拟合半格坡面，可用 verge_materials 为两端收边单独选材。厚度至少为 2 时可用 lining_materials 生成与外坡同剖面的木衬。curved_hip 用 curve_power、eave_lift、corner_lift 调整曲面与起翘。梁柱支承和密闭另验。"
+    ],
+    "pendant_lights": [
+      "吊灯 / 链条 / 横梁挂点",
+      {
+        "fixtures": [
+          {
+            "mount": [
+              16,
+              10,
+              12
+            ],
+            "drop": 2,
+            "light": "lantern"
+          }
+        ],
+        "min_clearance": 2.5
+      },
+      "从已有方块的完整下接面挂竖直链条和灯笼。按实际占用保留灯下净空。"
     ]
   },
   "labels": {
@@ -1232,6 +1250,41 @@ globalThis.NbtToolCatalog = {
         "call_kind": "多步流程",
         "input": "提供同尺度三视图、像素原点、轴方向、带依据的锚点及显式轮廓掩模。",
         "result": "输出绑定哈希的 loft 截面、轮廓指标和叠图；不替代看图、真实确认或游戏验证。"
+      },
+      {
+        "title": "对齐同机位的细节程度",
+        "call": "reference detail-compare --request <JSON>",
+        "guide": "orthographic-reference.md",
+        "input": "提供配准锚点和概念图，或同机位的参考渲染，再提供候选的 render --detail-buffers 清单及区域范围。两份真实渲染可用世界坐标自动裁框。",
+        "result": "按部位和尺度判断细节偏多偏少、尺度分布和证据覆盖，并附构件边缘定位与对比图。"
+      },
+      {
+        "title": "跨机位筛选形体与外观候选",
+        "call": "reference detail-cohort --request <JSON>",
+        "guide": "orthographic-reference.md",
+        "input": "绑定参考、改前和一至两个候选渲染，为两至三个机位指定区域、量测指标和频带。",
+        "result": "分机位复核共同样本、退步和改善，保留有证据且未在任何指定项退步的候选及成对监理报告。"
+      },
+      {
+        "title": "在共同首表面比较纹理和色差",
+        "call": "reference compare-materials --request <JSON>",
+        "guide": "orthographic-reference.md",
+        "input": "提供同机位的参考和一至三个候选渲染清单及自动裁框世界范围。objective 可用 placement、color 或 joint，分别检查纹理、色差或两项。",
+        "result": "核对全模型占用和已知薄件轮廓，在共同样本上比较卷积频带或色差。回执包含掩模和逐块量测。"
+      },
+      {
+        "title": "规划并执行细节补拍",
+        "call": "reference followup-cameras --request <JSON>",
+        "guide": "orthographic-reference.md",
+        "input": "按可达锚点补拍局部占用，或绑定诊断回执及 SHA256。候选组用 cohort_diagnostic 指定候选、机位、区域和频带，或用 criteria 联合补拍多个已登记频带。给新 output 执行补拍。",
+        "result": "返回补拍机位或缺证原因。候选组默认按几何预筛排序，实图达标后停止。执行时保存实际渲染、共同样本和可供监理复算的成对诊断。"
+      },
+      {
+        "title": "从参考稿提取接面面带",
+        "call": "reference seam-template --request <JSON>",
+        "guide": "authoring-workflow.md",
+        "input": "提供哈希绑定的正常接合参考稿、粗接面区域，可声明分辨率、平移与缺口阈值。",
+        "result": "读取已知形状的实际接面并保留留空，输出可签发的 contact_seam 与来源哈希。"
       }
     ],
     "大型组装": [
@@ -26480,6 +26533,88 @@ globalThis.NbtToolCatalog = {
         "end"
       ]
     },
+    "pendant_lights": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "classification": {
+          "type": "string",
+          "enum": [
+            "body",
+            "wall",
+            "inherit"
+          ]
+        },
+        "lo": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "hi": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "min_clearance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_writes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fixtures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "mount": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "drop": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 6
+              },
+              "light": {
+                "type": "string",
+                "enum": [
+                  "lantern",
+                  "soul_lantern"
+                ]
+              }
+            },
+            "required": [
+              "mount"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lo",
+        "hi",
+        "fixtures"
+      ]
+    },
     "auto_roof": {
       "properties": {
         "label": {
@@ -26549,7 +26684,8 @@ globalThis.NbtToolCatalog = {
           "enum": [
             "blocks",
             "slabs",
-            "stairs"
+            "stairs",
+            "half_steps"
           ]
         },
         "state": {
@@ -26560,6 +26696,38 @@ globalThis.NbtToolCatalog = {
         },
         "stair_state": {
           "type": "string"
+        },
+        "verge_materials": {
+          "type": "object",
+          "description": "仅适用 finish=half_steps 的 gable。两端收边沿用主坡剖面，省略的材质沿用主屋面。",
+          "properties": {
+            "state": {
+              "type": "string"
+            },
+            "slab_state": {
+              "type": "string"
+            },
+            "stair_state": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "lining_materials": {
+          "type": "object",
+          "description": "仅适用 thickness 至少为 2 的 half_steps 人字顶。生成与瓦面同坡的内衬，默认使用云杉木。",
+          "properties": {
+            "state": {
+              "type": "string"
+            },
+            "slab_state": {
+              "type": "string"
+            },
+            "stair_state": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "overwrite": {
           "type": "boolean"
@@ -27128,7 +27296,8 @@ globalThis.NbtToolCatalog = {
           "patches": "array",
           "components": "array",
           "evidence": "array",
-          "page_receipts": "array"
+          "page_receipts": "array",
+          "supervision_review_sha256": "string"
         },
         "required": [
           "batch_id",
@@ -27140,6 +27309,366 @@ globalThis.NbtToolCatalog = {
           "read_sha256",
           "patches",
           "components"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_open": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "tasks": "array"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "tasks"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_status": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision"
+        ],
+        "mutation": false
+      },
+      "authoring.supervision_context": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision"
+        ],
+        "mutation": false
+      },
+      "authoring.supervision_propose": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "task_revision": "integer",
+          "depends_on": "object",
+          "patches": "array",
+          "unchanged": "boolean"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "task_revision",
+          "depends_on",
+          "patches"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_detail_search": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "search": "object",
+          "task_map": "object",
+          "limits": "object",
+          "feedback": "object"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "search",
+          "task_map"
+        ],
+        "mutation": false
+      },
+      "authoring.supervision_checkpoint": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "proposals": "object"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "proposals"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_evidence": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "manifests": "object",
+          "diagnostic": "object",
+          "target": "object",
+          "diagnostics": "array"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "manifests"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_alignment_followup": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "view": "string",
+          "region": "string",
+          "max_views": "integer"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "view",
+          "region"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_shape_followup": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "view": "string",
+          "region": "string",
+          "channel": "string",
+          "channels": "array",
+          "change": "string",
+          "max_views": "integer",
+          "anchors": "array"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "view",
+          "region",
+          "change"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_relief_followup": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "view": "string",
+          "region": "string",
+          "band": "array",
+          "max_views": "integer"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "view",
+          "region",
+          "band"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_material_preview": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "view": "string",
+          "validation_views": "array",
+          "region": "string",
+          "band": "array",
+          "palette": "array",
+          "max_writes": "integer",
+          "max_trials": "integer",
+          "task_map": "object",
+          "objective": "string",
+          "layout": "object"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "view",
+          "region",
+          "palette",
+          "max_writes",
+          "task_map"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_reference_preview": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "repair": "string",
+          "views": "array",
+          "region": "string",
+          "max_writes": "integer",
+          "task_map": "object",
+          "remove_excess": "boolean",
+          "appearance_guard": "object",
+          "finish": "object"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "repair",
+          "views",
+          "region",
+          "max_writes",
+          "task_map"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_review": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "checkpoint_sha256": "string",
+          "evidence_sha256": "string",
+          "status": "string",
+          "note": "string",
+          "findings": "array"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "checkpoint_sha256",
+          "evidence_sha256",
+          "status",
+          "note",
+          "findings"
+        ],
+        "mutation": true
+      },
+      "authoring.supervision_rotate": {
+        "fields": {
+          "batch_id": "string",
+          "run_id": "string",
+          "package_id": "string",
+          "package_revision": "integer",
+          "lease_token": "string",
+          "fence": "integer",
+          "participant_id": "string"
+        },
+        "required": [
+          "batch_id",
+          "run_id",
+          "package_id",
+          "package_revision",
+          "lease_token",
+          "fence",
+          "participant_id"
         ],
         "mutation": true
       },
@@ -27764,7 +28293,9 @@ globalThis.NbtToolCatalog = {
                   "site_selection",
                   "adopt_site_selection",
                   "seal",
-                  "open_declared"
+                  "open_declared",
+                  "support_audit",
+                  "route_repair"
                 ]
               }
             },
@@ -28200,6 +28731,177 @@ globalThis.NbtToolCatalog = {
           "goal",
           "candidate_id",
           "candidate_sha256"
+        ]
+      },
+      "route_repair": {
+        "type": "object",
+        "description": "在已接地地台旁求单层补铺候选，重跑实际脚位和原有路线，返回可复验补丁。",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "route_repair"
+            ]
+          },
+          "bounds": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lo": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "hi": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "lo",
+              "hi"
+            ]
+          },
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "material": {
+            "type": "string"
+          },
+          "clearance_width": {
+            "type": "number",
+            "minimum": 0.6
+          },
+          "max_extension": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "max_tiles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          }
+        },
+        "required": [
+          "method",
+          "bounds",
+          "target"
+        ]
+      },
+      "support_audit": {
+        "type": "object",
+        "description": "从入口脚下或显式地台追查半砖、楼梯、窗板和吊挂细件，返回断点坐标与可复核的参考补丁。",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "support_audit"
+            ]
+          },
+          "anchors": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "lo": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "hi": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "lo",
+                "hi"
+              ]
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "reference": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "source_sha256": {
+                "type": "string",
+                "pattern": "[a-f0-9]{64}"
+              }
+            },
+            "required": [
+              "source",
+              "source_sha256"
+            ]
+          },
+          "synthesize": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "slab": {
+                "type": "string"
+              },
+              "stair": {
+                "type": "string"
+              },
+              "max_gap": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2
+              }
+            }
+          }
+        },
+        "required": [
+          "method"
         ]
       },
       "beam_rhythm": {

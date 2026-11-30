@@ -201,6 +201,8 @@ def translate_operation(operation, offset):
     for key in ('include_boxes','exclude_boxes'):
         if key in op:op[key]=[dict(box,lo=shifted(box['lo']),hi=shifted(box['hi'])) for box in op[key]]
     if 'footprint' in op:op['footprint']=[[x+offset[0],z+offset[2]] for x,z in op['footprint']]
+    if op.get('kind')=='pendant_lights':
+        op['fixtures']=[dict(fixture,mount=shifted(fixture['mount'])) for fixture in op['fixtures']]
     def geometry(spec):
         result=deepcopy(spec)
         for key in ('min','max','centre'):
@@ -226,6 +228,9 @@ def operation_bounds(operations):
         elif op['kind']=='beam':
             a,b=vector(op['start']),vector(op['end']);radius=(op.get('width',1)-1)//2;lows.append([min(a[i],b[i])-radius for i in range(3)]);highs.append([max(a[i],b[i])+radius for i in range(3)])
         else:lows.append(vector(op['lo']));highs.append(vector(op['hi']))
+        if op['kind']=='pendant_lights':
+            for fixture in op['fixtures']:
+                mount=vector(fixture['mount']);lows.append(mount);highs.append(mount)
         if op['kind'] in ('copy_region','move_region','repeat_region'):
             delta=vector(op['offset']);count=op.get('count',1) if op['kind']=='repeat_region' else 1
             if type(count) is not int or not 1<=count<=64:raise ValueError('线性阵列数量须为1～64')

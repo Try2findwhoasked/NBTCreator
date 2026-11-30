@@ -301,7 +301,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace',type=Path,default=Path.cwd())
     sub=parser.add_subparsers(dest='action',required=True)
-    for name in ('register','fit','compare','cameras','review-prepare','review-record','review-verify'):
+    for name in ('register','fit','compare','cameras','review-prepare','review-record','review-verify','detail-compare','detail-cohort','compare-materials',
+                 'followup-cameras','seam-template'):
         command=sub.add_parser(name);command.add_argument('--request',type=Path,required=True)
         if name=='fit':command.add_argument('--output',type=Path,required=True)
     verify=sub.add_parser('verify');verify.add_argument('--report',type=Path,required=True);verify.add_argument('--sha256',required=True)
@@ -324,6 +325,21 @@ def main():
             elif args.action=='cameras':
                 from nbt_review.reference_camera import prepare_cameras
                 result=prepare_cameras(args.workspace,request)
+            elif args.action=='detail-compare':
+                from nbt_review.detail_diagnostics import compare_detail
+                result=compare_detail(args.workspace,request)
+            elif args.action=='detail-cohort':
+                from nbt_review.detail_cohort_review import compare_detail_cohort
+                result=compare_detail_cohort(args.workspace,request)
+            elif args.action=='compare-materials':
+                from nbt_review.material_review import compare_materials
+                result=compare_materials(args.workspace,request)
+            elif args.action=='followup-cameras':
+                from nbt_review.followup_camera import plan_camera_request
+                result=plan_camera_request(args.workspace,request)
+            elif args.action=='seam-template':
+                from nbt_review.seam_template import extract_seam_template
+                result=extract_seam_template(args.workspace,request)
             elif args.action in ('review-prepare','review-record','review-verify'):
                 from nbt_review.blind_review import prepare_review,record_review,verify_review
                 if args.action=='review-prepare':result=prepare_review(args.workspace,request)

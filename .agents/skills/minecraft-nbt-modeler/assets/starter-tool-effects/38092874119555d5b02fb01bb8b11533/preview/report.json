@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "content_sha256": "4cc53d13a2f64e5cfc78b449bb7702a892114afb1fd4a48ff0a1721ce3ccf24a",
-  "engine_sha256": "902ff6c55d6036c5baf169aae8ca8e5ba89fe6ae28b3d74b6ad657484482e9bc",
+  "engine_sha256": "914c2f4415913cf15b779c49ce0c9d4d8a37c8e0aedb2e2b68914aae01be75ce",
   "cameras": [
     {
       "id": "effect",

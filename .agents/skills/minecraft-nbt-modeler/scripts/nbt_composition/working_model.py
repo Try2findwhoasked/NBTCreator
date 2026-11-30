@@ -293,12 +293,40 @@ class WorkingModel:
             raise ModelConflict('RESERVED_SPACE', [dict(pos=list(conflict))])
         return candidate, walls, difference, total
 
-    def _commit_edits(self, edits, instances=None):
+    def _commit_edits(self, edits, instances=None, *, placement_owner=None):
         """Check every expected old state, then swap one complete candidate."""
         staged = self._stage_edits(edits)
         candidate, walls, _, _ = staged
+        proof = self._placement_neighbour_checks(candidate, edits, placement_owner) if placement_owner else {}
         self._check_edit_policies(candidate, walls, self.instances if instances is None else instances)
-        return self._adopt_edits(staged, instances)
+        result = self._adopt_edits(staged, instances)
+        if proof:
+            result['placement_neighbours'] = proof
+        return result
+
+    def _placement_neighbour_checks(self, candidate, edits, owner):
+        from nbt_building.stair_states import audit_stair_updates
+        from nbt_building.wall_states import audit_wall_updates
+        from nbt_connections import audit_fence_updates, audit_pane_updates
+        from nbt_building.fixture_support import FixtureSupportBaseline
+
+        origins = {point(row['pos']): owner for row in edits if row['before'][0] != row['after'][0]}
+        result = {}
+        for key, code, audit in (('stairs', 'STAIR_UPDATE_DRIFT', audit_stair_updates),
+                                 ('panes', 'PANE_UPDATE_DRIFT', audit_pane_updates),
+                                 ('fences', 'FENCE_UPDATE_DRIFT', audit_fence_updates),
+                                 ('walls', 'WALL_UPDATE_DRIFT', audit_wall_updates)):
+            proof, failure = audit(self.model, candidate, origins)
+            if failure:
+                raise ModelConflict(code, [dict(row, pos=row['position']) for row in failure['findings']])
+            if proof:
+                result[key] = proof
+        fixtures, failure = FixtureSupportBaseline(self.model,self.context.get('start')).audit(candidate,origins)
+        if failure:
+            raise ModelConflict(failure['code'], [dict(row,pos=row['position']) for row in failure['findings']])
+        if fixtures:
+            result['fixture_support'] = fixtures
+        return result
 
     def _check_edit_policies(self, candidate, walls, instances):
         # Declared routes are checked against the entire host, including free voxels.
@@ -402,7 +430,7 @@ class WorkingModel:
         transform = dict(position=list(point(position)), quarter_turns=quarter_turns, mirror=mirror)
         values, compiled = self._compile(recipe, transform)
         instance, edits = self._install_rows(identifier, recipe, transform, values, compiled, self._owned_positions(), overwrite)
-        return self._commit_edits(edits, self.instances | {identifier: instance})
+        return self._commit_edits(edits, self.instances | {identifier: instance}, placement_owner=identifier)
 
     def _owned_positions(self):
         return {point(row['pos']): name for name, item in self.instances.items() for row in item['baseline'] if row['owned']}
@@ -505,12 +533,14 @@ class WorkingModel:
             )
             result = self._adopt_edits(staged, instances)
             result['preflight_sha256'] = preflight_sha256
+            if 'placement_neighbours' in report:
+                result['placement_neighbours'] = report['placement_neighbours']
         else:
             previous, proposed, _, edits, conflicts = self._stage_update(identifier, recipe, transform)
             if conflicts:
                 raise ModelConflict('INSTANCE_EDIT_CONFLICT', conflicts)
             instances = self.instances | {identifier: proposed}
-            result = self._commit_edits(edits, instances)
+            result = self._commit_edits(edits, instances, placement_owner=identifier)
         old_objects = {item['id']:item for item in previous['compiled'].get('objects') or []}
         result['affected_objects'] = [item['id'] for item in instances[identifier]['compiled'].get('objects') or []
                                       if item != old_objects.get(item['id'])]
@@ -533,7 +563,7 @@ class WorkingModel:
             raise ModelConflict('INSTANCE_EDIT_CONFLICT', conflicts)
         instances = deepcopy(self.instances)
         instances.pop(identifier)
-        return self._commit_edits(edits, instances)
+        return self._commit_edits(edits, instances, placement_owner=identifier)
 
     def detach(self, identifier):
         if identifier not in self.instances:
@@ -729,6 +759,37 @@ class WorkingModel:
     @property
     def architecture(self):
         return deepcopy(self._architecture)
+
+    def route_repair(self, bounds, target, *, start=None, material='polished_andesite',
+                     clearance_width=0.6, max_extension=2, max_tiles=96):
+        from nbt_composition.route_repair import propose_route_repair
+
+        self._unchanged()
+        result = propose_route_repair(self,bounds,target,start=start,material=material,
+                                      clearance_width=clearance_width,max_extension=max_extension,max_tiles=max_tiles)
+        self._unchanged()
+        return dict(result,source_sha256=self.source_sha256,geometry_sha256=self.model.fingerprint())
+
+    def support_audit(self, anchors=None, limit=32, reference=None, synthesize=None):
+        from nbt_building.support_audit import scan_support
+
+        self._unchanged()
+        report = scan_support(self.model,start=self.context.get('start'),anchors=anchors,limit=limit)
+        if reference is not None:
+            from nbt_composition.large_assembly import _workspace_path
+            from nbt_composition.reference_bearing import reference_fixture_repairs, reference_repairs
+            if not isinstance(reference,dict) or set(reference)!={'source','source_sha256'} or not reference['source_sha256']:
+                raise ValueError('Support audit reference requires source and source_sha256')
+            previous = WorkingModel.open(self.workspace,_workspace_path(self.workspace,reference['source']),
+                                         source_sha256=reference['source_sha256'])
+            report['repair'] = reference_repairs(self,previous,report,anchors)
+            report['fixture_repair'] = reference_fixture_repairs(self,previous,report,anchors)
+            previous._unchanged()
+        if synthesize is not None:
+            from nbt_composition.synthesized_bearing import synthesize_bearing
+            report['synthesis'] = synthesize_bearing(self,report,synthesize,anchors)
+        self._unchanged()
+        return dict(report,source_sha256=self.source_sha256,geometry_sha256=self.model.fingerprint())
 
     def inspect(self, identifier=None, positions=None):
         self._unchanged()

@@ -2,6 +2,7 @@
 import { vec3 } from 'gl-matrix'
 import { ViewCamera } from './camera-controls.mjs'
 import { MeshNormalMaterial,Scene,Box3,Vector2,Vector3,Raycaster,Matrix3,BufferGeometry,Float32BufferAttribute,OrthographicCamera } from 'three'
+import { captureDetailBuffers } from './detail-buffers.js'
 import { BlockState, Structure, ThreeStructureRenderer, ChunkBuilder, loadDefaultPackResources } from '@mattzh72/lodestone'
 import {installMeshScheduling} from './mesh-scheduling.mjs'
 import './style.css'
@@ -13,9 +14,10 @@ import {walkOverlay} from './walk-overlay.js'
 import {createComponentGizmo} from './components/component-gizmo.js'
 import { cameraView, normalizeView, includesBlock } from './view-contract.mjs'
 import {createAxisNavigation,axisCamera,orbitCamera} from './axis-navigation.js'
-import {withBookshelfModels} from './render-pack.mjs'
+import {installSlabCulling,withBookshelfModels} from './render-pack.mjs'
 
 installMeshScheduling(ThreeStructureRenderer,ChunkBuilder)
+installSlabCulling(ChunkBuilder)
 
 const originalWarn = console.warn.bind(console)
 console.warn = (...args) => {
@@ -31,6 +33,7 @@ const LIGHTING_PRESETS = {
     fillIntensity: 0.32,
     rimIntensity: 0.35,
     exposure: 1.08,
+    emissive: { intensity: 3.5 }, // Lodestone 0.6.0's inherited day value.
     sky: {
       zenithColor: [0.24, 0.48, 0.84],
       horizonColor: [0.78, 0.9, 1.0],
@@ -173,7 +176,10 @@ async function main() {
   function sunlight(mode,options=null) {
     const preset = LIGHTING_PRESETS[mode]
     const base={ ...preset, shadow: { ...preset.shadow, enabled: quality === 'high', mapSize: 1024 } }
-    if(!options)return base
+    if(options?.emissive_scale!==undefined){
+      base.emissive={...preset.emissive,intensity:preset.emissive.intensity*options.emissive_scale}
+    }
+    if(!options?.direction)return base
     // Three representative wavelengths, normalized to 6500 K; a reproducible
     // visual approximation rather than a calibrated spectral color transform.
     const ratios=[610,550,460].map(wavelength=>Math.expm1(1.438776877e7/(wavelength*6500))/Math.expm1(1.438776877e7/(wavelength*options.temperature_kelvin)))
@@ -537,13 +543,18 @@ async function main() {
       const image=document.createElement('canvas'),ratio=Math.min(1,1280/Math.max(canvas.width,canvas.height));image.width=Math.max(1,Math.round(canvas.width*ratio));image.height=Math.max(1,Math.round(canvas.height*ratio));image.getContext('2d').drawImage(canvas,0,0,image.width,image.height)
       return {dataUrl:image.toDataURL('image/jpeg',.82),width:image.width,height:image.height}
     }),
-    capture: view => enqueue(async () => {
+    capture: (view, detailBuffers = false, glazingBuffers = false) => enqueue(async () => {
       await applyView(normalizeView(view, size))
       await renderer.whenReady()
       draw()
       // Encode in the same task as the completed draw: never read a cleared WebGL buffer.
       const dataUrl = canvas.toDataURL('image/png')
-      return { dataUrl, metadata: metadata() }
+      const result = { dataUrl, metadata: metadata() }
+      if (detailBuffers || glazingBuffers) {
+        result.detail = captureDetailBuffers(renderer, size, canvas.width, canvas.height,
+          glazingBuffers ? snapshot.blocks : null)
+      }
+      return result
     }),
     initialization_ms: performance.now() - started,
   })

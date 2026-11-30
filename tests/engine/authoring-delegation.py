@@ -19,7 +19,10 @@ class Delegation(Inn):
                '--package-session', str(session_file)]
         completed = subprocess.run([*cli, '--schema'], capture_output=True, encoding='utf8', check=True)
         self.assertEqual(set(json.loads(completed.stdout)['methods']), {'authoring.' + name for name in
-                         ('claim', 'heartbeat', 'release', 'brief', 'context', 'block_state', 'submit')})
+                         ('claim', 'heartbeat', 'release', 'brief', 'context', 'block_state', 'submit',
+                          'supervision_open', 'supervision_status', 'supervision_checkpoint',
+                          'supervision_evidence', 'supervision_review', 'supervision_rotate',
+                      'supervision_detail_search')})
 
         def scoped(method, scope=leaf, expected=None, **params):
             reply = self.send_scoped(self.request(method, **params), scope)

@@ -10,6 +10,16 @@
 
 在已有地形上放置单栋建筑并接入既有路口时，使用[联合选址](site-selection.md)检查落点、朝向、首层标高和接路。候选可用正常预览和制作版入口继续编辑。
 
+## 全栋细部接面扫描
+
+用 `actions: [{"method":"support_audit"}]` 审查现有制作源的半砖和楼梯。默认从 `coordinates.json` 声明的入口脚位下方找实际半格接面。多个独立地台可用 `anchors` 指定包含 XYZ 两端的 `lo`、`hi` 盒。回执绑定制作源与当前几何哈希，列出接到地台、断开、以及接触未知形状待验的数量。`findings` 把相连的细件及其相连实块归为一组，给出覆盖坐标盒及方块样本。`limit` 控制返回组数，统计仍覆盖整栋。
+
+可给同一个动作附 `reference: {"source":"先前制作稿.snbt","source_sha256":"…"}`，从工作区内的同坐标旧稿查找恢复候选。每个接点搜索最多四块连续缺块，另一端须能接到当前地台。`repair` 给出通过复跑的补丁、接面距离和候选模型指纹，并标记未找到历史接法的报告范围。选中的 `patches` 由工作模型的 `patch` 接受，按照制作源哈希及 `before` 值检查后可另存制作版。
+
+台沿或桥头之间的实际站位断开时，可用 `route_repair` 从原地台试铺。填写单层 `bounds` 和实际脚位 `target`，`start` 默认沿用制作源的入口；可设 `material`、`clearance_width`、`max_extension` 和 `max_tiles`。候选从原来接地的完整砖面向边缘增一至两层，遵守保护区、预留空间和原有方块。结果可含复用原地台的少铺版、沿原试走路径的紧凑版和方角收边版。回执绑定原几何、补丁、通过的路径和候选哈希。已有通路时直接返回路径，选用补丁用普通 `patch` 后再保存。
+
+只用当前模型时，可在 `support_audit` 附 `synthesize: {"slab":"dark_oak_slab","stair":"dark_oak_stairs","max_gap":2}`。引擎在确认断开的细件与已接地墙体之间搜索一至两格水平空位，按半格面拟合半砖桥和朝墙阶托。`synthesis.profiles` 返回复跑通过的补丁、细件侧和墙侧的半格接面数及候选指纹。选用补丁沿用同一个工作模型保存流程。
+
 ## 梁架节奏候选
 
 在 `model` 请求的 `actions` 中使用 `beam_rhythm` 搜索。用 `capabilities --model` 查字段。将既有制作源和 `source_sha256` 放在请求顶层。目标示例在生成的 `search.json` 中。
@@ -105,6 +115,12 @@ receipt = model.save_draft(name_zh="本次建筑", shape="standalone")
 `update(id, recipe=..., transform=...)` 对照上次安装结果、当前宿主和拟生成结果。当前等于基线时可更新；当前已等于新结果时可合并。其余受管位置的分歧返回 `INSTANCE_EDIT_CONFLICT`，包含实例、世界坐标、基线、当前和拟生成值。墙层单独变化、手工挖空及新位置占用均参与比较。第一版对这些分歧整体拒绝，使用 `detach(id)` 可显式保留当前方块并解除管理，之后按自由几何编辑；不把局部手改伪装成可随对象移动的参数化覆盖层。
 
 ### 预检构件尺寸与安装位置
+
+完整构件的安装、更新及移除会在候选模型中复查邻块更新。涉及原版楼梯和显式干玻璃板、铁栏时，`placement_neighbours` 记录检查范围，`STAIR_UPDATE_DRIFT` 或 `PANE_UPDATE_DRIFT` 定位实际受影响的接缝。玻璃板回执给出单一方向的建议状态。有声明入口与已知地台时，装配、更新预检和移除也会复核薄件支承，断开时返回 `FIXTURE_SUPPORT_LOST`。沿用原版已核对的接触面集合，未覆盖的邻块类型计入 `unverified_sides`。
+
+显式干态围栏也参与装配邻块复核。通过的结果记录在 `placement_neighbours.fences`。发现会变形的接臂时返回 `FENCE_UPDATE_DRIFT`，定位围栏和对侧邻块。
+
+显式干态石墙的通过回执记录在 `placement_neighbours.walls`。装配或移除若会使相邻石墙增减墙柱、切换低高接臂，`WALL_UPDATE_DRIFT` 在写入前定位石墙和建议状态。
 
 在受管实例改尺寸、抬高或重新安装前，可在 `model` 请求的 `actions` 中使用 `{"method":"preflight_update","identifier":"palace","transform":{"position":[40,28,40]}}`。如需改尺寸，可同时提供 `recipe`。查询返回实例和整栋的前后实际占据范围、构件拟放置范围、受影响的具名接口和实际通路。主路线、往返分段及对象图路线分别比较起点、目标、可达状态和静态路线哈希。没有声明时显示 `not_declared`。越界、保护或写入冲突导致无法构建候选时，仍会返回可以计算的范围与冲突坐标。
 

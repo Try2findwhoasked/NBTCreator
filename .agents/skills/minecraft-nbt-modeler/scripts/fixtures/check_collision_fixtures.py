@@ -63,7 +63,7 @@ assert reports['unknown_shape_cannot_certify']['unknown_shapes']
 # Version-verified thin details may be conservative obstacles, never floors.
 # A remote detail cannot invalidate an otherwise exact supported route.
 bounded = corridor()
-bounded.put((4, 5, 1), 'chain[axis=x]')
+bounded.put((4, 5, 1), 'end_rod[facing=east]')
 reports['bounded_detail_safe_route'] = check_routes(bounded, (1.5, 1, 1.5), [(8.5, 1, 1.5)])
 assert reports['bounded_detail_safe_route']['passed']
 assert not reports['bounded_detail_safe_route']['exact_geometry_supported']

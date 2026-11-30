@@ -123,6 +123,12 @@ geometry 新增三个 shape，仍经过相同布尔、裁剪、保护和预算�
 
 `auto_roof` 的 roof=gable/hip/gambrel/dome 分别人字、四坡、折线与椭圆穹顶；ridge_axis 指定人字或折线屋脊沿X/Z。lo.y 为檐口底层，rise 为正高度，footprint 为两个全局XZ角点（默认选区投影）；eaves=0..8 向外扩展且须完整容纳于选区。thickness=1..8 指每列垂直厚度，不是法向壳厚。finish=slabs 将表面向上量化到半格，以底半砖与完整块组合；blocks 使用完整块；stairs 在向高处的坡面放置朝内底楼梯，双向坡角为 outer_left/right，脊线使用完整块。屋脊和转角基于离散高度，是体素近似。gambrel 的 break_fraction/break_height 默认 .5/.75 控制折点。它只生成顶皮，不自动补山墙、檐下梁柱、承重和密闭检查。
 
+人字顶启用 `finish: "half_steps"` 时，用半砖、底楼梯和实块拟合两侧对称的直坡，跨列接高处补实体接面。`rise` 是檐面到屋脊的实际高差，须为 0.5 格的倍数，每个半格横向采样最多升 0.5 格。跨度不足以容纳所设高差时返回参数错误。檐面最低点为 `lo.y + thickness - 0.5`。两端可用 `verge_materials: {state, slab_state, stair_state}` 指定收边材质，未指定的材质沿用主屋面。收边与瓦面使用同一个剖面。回执的 `profile` 给出实际檐高、脊高和最大落差。
+
+`half_steps` 人字顶的 `thickness` 至少为 2 时，可传入 `lining_materials: {state, slab_state, stair_state}` 生成内衬。省略的材质沿用对应云杉木，可填 `{}` 使用整套云杉木。内衬按位置使用全块、上半砖与朝下坡的倒置楼梯。瓦面和内衬在同一截面的垂直间距为 `thickness - 0.5` 格，报告的 `profile.lining` 给出间距、檐底、衬底脊高和最大落差。材料字段填写对应方块 ID，朝向和上下半由生成器确定。
+
+用 `pendant_lights` 在已有梁板下布灯。 `fixtures` 的每项填写世界坐标 `mount`，以及 0 至 6 格链条 `drop` 和可选灯型 `lantern` 或 `soul_lantern`。工具检查挂点的完整下接面，并以灯笼方块的底边保守计算到下方占用物的净空，默认要求 2.5 格。操作的 `lo` 和 `hi` 包含新灯和链条，挂点可以在写入范围上方。通过局部选区编辑时，选中的查看范围还须包含挂点与足够的灯下空间，局部 XYZ 随选区平移。回执列出实际挂点、灯位和净空。检查范围内没有下方占用物时，净空回执为空。玩法中的方块更新与实际照度需要另测。
+
 ## 外部模型参数协议
 
 `tool-catalog.json` 的 tools 第二项仅为起始示例，不再充当字段白名单。`operation_parameters[kind].properties` 定义可提交字段、类型、嵌套数组及范围；required 和 mode_requirements 定义必填条件。`geometry_parameters` 定义新增截面形状的嵌套对象。capabilities 原样提供这些定义；结构 Agent、选区编译和桌面 AI 合约读取同一清单。几何合法性、保护、冲突、实际变化预算与碰撞仍由规划引擎进一步检查，参数校验不构成批准。

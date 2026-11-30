@@ -28,7 +28,7 @@ def listing(arguments=None, workspace=None):
                 coordinates='局部XYZ，包含两端；曲面模板位于XY平面且Z=0；墙饰背面Z=0，楼梯沿+Z上升；放置旋转、镜像由structure_place处理',
                 model_modified=False)
 
-def compile_object(workspace, arguments):
+def compile_object(workspace, arguments, *, legacy_window_sill=False):
     from nbt_agent.structure import _schema, definitions, build
     _schema(arguments,definitions()['parametric_compile']['parameters'],'参数化构件')
     if arguments['kind']=='spectral_repeat':
@@ -40,7 +40,11 @@ def compile_object(workspace, arguments):
         from nbt_building.curve_stencils import compile_stencil
         return compile_stencil(workspace,arguments)
     original_arguments=arguments
-    from nbt_building.window_frames import PROFILES as WINDOW_PROFILES
+    from nbt_building.window_frames import PROFILES as WINDOW_PROFILES, SILL_PROFILES
+    form=arguments.get('form',{})
+    if (legacy_window_sill and arguments['kind']=='frame' and form.get('profile') in SILL_PROFILES
+            and 'sill_material' not in form):
+        arguments=dict(arguments,form=dict(form,sill_material='smooth_quartz_slab[type=top,waterlogged=false]'))
     if arguments.get('form',{}).get('profile') in WINDOW_PROFILES and arguments.get('ornament',{}).get('profile','none')!='none':
         raise ValueError('花式窗型使用自身窗棂与线脚，不叠加会覆盖玻璃的通用ornament')
     from nbt_building.object_forms import THEMES

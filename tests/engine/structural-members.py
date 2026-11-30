@@ -93,7 +93,9 @@ class StructuralMembers(unittest.TestCase):
         self.assertEqual(effective(self.voxels(self.call(**args))[(0,0,0)])[1]['axis'],'z')
 
     def test_window_recess_top_sill_and_glazing_only_regeneration(self):
-        args=self.recipe('frame-recessed-window');before=self.call(**args);v=self.voxels(before)
+        args=self.recipe('frame-recessed-window')
+        args=dict(args,form=dict(args['form'],sill_material='smooth_quartz_slab[type=top]'))
+        before=self.call(**args);v=self.voxels(before)
         glass={p for p,value in v.items() if effective(value)[0]=='minecraft:glass'}
         self.assertEqual(glass,set(product(range(1,4),range(1,4),[2])))
         self.assertTrue(all(effective(v[(x,0,0)])[1]['type']=='top' for x in range(5)))
@@ -101,6 +103,21 @@ class StructuralMembers(unittest.TestCase):
         changed=self.call('parametric_regenerate',object_id='window',part='glazing',original=args,replacement=replacement,
                           original_recipe_sha256=before['recipe_sha256'])
         self.assertEqual(self.voxels(changed),{p:value for p,value in v.items() if p not in glass})
+
+    def test_default_lower_sill_and_legacy_upper_sill_regeneration(self):
+        args=dict(kind='frame',size=[5,5,3],form=dict(profile='recessed_window'))
+        current=self.voxels(self.call(**args))
+        self.assertEqual(effective(current[(0,0,0)])[1]['type'],'bottom')
+        self.assertTrue(connected(current))
+
+        # Recipe hash emitted before the default changed, with no explicit sill state.
+        legacy_hash='f13ba7193b72271a12b12ef9a58e6eb9f69280fdfb4dd45bd31da3ab3c8bf8c5'
+        replacement=dict(args,form=dict(args['form'],glazing=False))
+        changed=self.call('parametric_regenerate',object_id='window',part='glazing',original=args,
+                          replacement=replacement,original_recipe_sha256=legacy_hash)
+        old_upper=self.voxels(self.call(**dict(args,form=dict(args['form'],
+                                                            sill_material='smooth_quartz_slab[type=top,waterlogged=false]'))))
+        self.assertEqual(self.voxels(changed),{p: value for p,value in old_upper.items() if 'glass' not in value})
 
     def test_only_doorway_claims_passage_and_the_real_player_route_passes(self):
         for identifier,passage in [('frame-timber-doorway',True),('frame-recessed-window',False)]:
@@ -152,7 +169,8 @@ class StructuralMembers(unittest.TestCase):
                dict(kind='frame',size=[5,6,3],form=dict(profile='doorway',frame_depth=4)),
                dict(kind='frame',size=[5,6,3],form=dict(profile='recessed_window',recess=3)),
                dict(kind='frame',size=[5,6,3],form=dict(profile='recessed_window',glass_material='stone')),
-               dict(kind='frame',size=[5,6,3],form=dict(profile='recessed_window',sill_material='stone_slab[type=bottom]')),
+               dict(kind='frame',size=[5,6,3],form=dict(profile='recessed_window',sill_material='stone_slab[type=double]')),
+               dict(kind='frame',size=[5,6,3],form=dict(profile='recessed_window',sill_material='stone_slab[waterlogged=true]')),
                dict(kind='frame',size=[5,6,3],form=dict(profile='rectangular',glazing=False))]
         for args in cases:
             with self.subTest(args=args),self.assertRaises(ValueError):self.call('parametric_preview',**args)

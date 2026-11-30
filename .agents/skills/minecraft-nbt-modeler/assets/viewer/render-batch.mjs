@@ -8,6 +8,7 @@ import { createViewerServer } from './viewer-server.mjs'
 import { launchRenderBrowser } from './browser-launch.mjs'
 import { normalizeViews } from './src/view-contract.mjs'
 
+const detailLayers = ['depth', 'normal', 'block']
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const writeJson = (file, value) => fs.writeFile(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' })
 async function deadline(promise, timeout) {
@@ -35,6 +36,10 @@ export async function renderBatch(options) {
   const snapshot = JSON.parse(snapshotBytes)
   const cameraBytes = options.cameras ? await fs.readFile(options.cameras) : null
   const views = normalizeViews(cameraBytes ? JSON.parse(cameraBytes) : snapshot.cameras, snapshot.size)
+  const detailBuffers = Boolean(options.detailBuffers || options.glazingBuffers)
+  if (detailBuffers && (width > 512 || height > 512 || views.some(view => view.projection !== 'orthographic'))) {
+    throw new Error('Detail buffers require orthographic views of at most 512 × 512 pixels')
+  }
   // Direct callers may keep their input snapshot in the output directory.
   await fs.mkdir(output, { recursive: true })
   const existing = await fs.readdir(output)
@@ -81,7 +86,10 @@ export async function renderBatch(options) {
     for (const view of views) {
       const viewStarted = performance.now()
       // Timeouts apply to this specific capture, not to an unbounded browser job.
-      const captured = await deadline(page.evaluate(view => window.nbtModeler.capture(view), view), timeout)
+      const captured = await deadline(page.evaluate(
+        ({ view, detailBuffers, glazingBuffers }) => window.nbtModeler.capture(view, detailBuffers, glazingBuffers),
+        { view, detailBuffers, glazingBuffers: Boolean(options.glazingBuffers) },
+      ), timeout)
       if (pageErrors.length || resourceErrors.length || warnings.some(message => message.level === 'error')) {
         throw new Error('Viewer or resource errors: ' + JSON.stringify({ pageErrors, resourceErrors, consoleErrors: warnings.filter(message => message.level === 'error') }))
       }
@@ -97,10 +105,29 @@ export async function renderBatch(options) {
         snapshot_sha256: report.snapshot_sha256, image: file, image_sha256: hash(bytes),
         duration_ms: performance.now() - viewStarted,
       }
+      if (detailBuffers) {
+        const { layers, glazingLayers, near, far, size } = captured.detail
+        const writeLayers = async (data, infix = '') => {
+          const files = {}
+          for (const name of detailLayers) {
+            const buffer = Buffer.from(data[name], 'base64')
+            if (buffer.length !== width * height * 4) throw new Error('Invalid detail buffer length')
+            const layerFile = `${prefix}${view.id}-${infix}${name}.rgba`
+            await fs.writeFile(path.join(output, layerFile), buffer, { flag: 'wx' })
+            files[name] = { file: layerFile, sha256: hash(buffer) }
+          }
+          return files
+        }
+        metadata.detail_buffers = { encoding: 'rgba8-top-left-v1', near, far, size, files: await writeLayers(layers) }
+        if (options.glazingBuffers) {
+          metadata.detail_buffers.glazing_files = await writeLayers(glazingLayers, 'glazing-')
+        }
+      }
       await fs.writeFile(path.join(output, file), bytes, { flag: 'wx' })
       await writeJson(path.join(output, metadataFile), metadata)
       const metadataSha256=hash(await fs.readFile(path.join(output,metadataFile)))
       images.push({ image: file, metadata: metadataFile, sha256: metadata.image_sha256, metadata_sha256:metadataSha256,
+        ...(metadata.detail_buffers ? { detail_buffers: metadata.detail_buffers } : {}),
         mesh_builds: metadata.mesh_builds, rendered_frames: metadata.rendered_frames, duration_ms: metadata.duration_ms })
     }
     if (hash(await fs.readFile(model)) !== report.snapshot_sha256) throw new Error('Snapshot changed during rendering')
@@ -136,11 +163,12 @@ async function main() {
     model: { type: 'string' }, cameras: { type: 'string' }, output: { type: 'string' },
     width: { type: 'string' }, height: { type: 'string' }, quality: { type: 'string' },
     timeout: { type: 'string' }, 'file-prefix': { type: 'string' }, 'browser-executable': { type: 'string' },
-    'defer-completion': { type: 'boolean' },
+    'defer-completion': { type: 'boolean' }, 'detail-buffers': { type: 'boolean' }, 'glazing-buffers': { type: 'boolean' },
   } })
   if (!values.model || !values.output) throw new Error('Usage: node render-batch.mjs --model snapshot.json --output new-directory [--cameras views.json]')
   const report = await renderBatch({ ...values, filePrefix: values['file-prefix'],
-    browserExecutable: values['browser-executable'], deferCompletion: values['defer-completion'] })
+    browserExecutable: values['browser-executable'], deferCompletion: values['defer-completion'],
+    detailBuffers: values['detail-buffers'], glazingBuffers: values['glazing-buffers'] })
   if (!values['defer-completion']) console.log(JSON.stringify({ status: report.status, images: report.images.length,
     duration_ms: report.duration_ms, manifest: path.resolve(values.output, 'render_manifest.json') }))
 }

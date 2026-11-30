@@ -189,7 +189,8 @@ for _tool in ('parametric_compile', 'pattern_compile', 'pattern_microfit', 'surf
 
 for _method in ('install', 'preflight_update', 'update', 'remove', 'detach', 'patch', 'apply_operations',
                 'beam_rhythm', 'adopt_beam_rhythm', 'wavelet_eave', 'adopt_wavelet_eave',
-                'site_selection', 'adopt_site_selection', 'seal', 'open_declared'):
+                'site_selection', 'adopt_site_selection', 'seal', 'open_declared',
+                'support_audit', 'route_repair'):
     MODEL_ACTIONS.register(_method, _ModelAction(_method))
 
 

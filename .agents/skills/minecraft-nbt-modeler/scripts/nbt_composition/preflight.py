@@ -125,6 +125,12 @@ def evaluate_update(host, identifier, recipe, transform):
     instances = host.instances | {identifier: proposed}
     report['host_bounds']['after'] = bounds(model.blocks)
     report['changes'] = difference
+    try:
+        proof = host._placement_neighbour_checks(model, edits, identifier)
+        if proof:
+            report['placement_neighbours'] = proof
+    except ValueError as error:
+        report['problems'].append(describe_error(error))
     report['candidate_model_sha256'] = model_hash(model, walls)
     report['candidate_state_sha256'] = candidate_state_sha256(host, report['candidate_model_sha256'], instances)
     report['routes'] = compare(routes(host, host.model, host.instances), routes(host, model, instances),

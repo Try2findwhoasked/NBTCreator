@@ -18,7 +18,21 @@ def walk(result):
     for pose in result['poses']:
         name=pose['name'];location=dict(lo=pose['lo'],hi=pose['hi']);evidence=dict(feet=pose['feet'],collisions=pose['collisions'][:32],collision_cells=len(pose['collisions']))
         if pose['outside']:issues.append(item('pose_bounds',name+'：玩家身体超出边界','脚底坐标虽然在模型内，宽0.6、高1.8格的身体仍可能越界。',['将脚底点往建筑内部移动，给身体留出边缘距离。','重新检查实际脚底高度；不必为错误坐标改动建筑。'],location=location,evidence=evidence,target=name))
-        if not pose['clear']:issues.append(item('pose_collision',name+'：玩家身体与方块相交','红色小格是碰撞形状与玩家占位的实际交集；它们不是应自动删除的方块清单。',['先确认脚底点是否落在地面顶面，而不是落在地板内部。','若坐标正确，再局部调整顶构、突出物或通路宽度；保留承重与保护区。','完成修改后重新检查，再在游戏中验证。'],location=bounds(pose['collisions'],.5) or location,evidence=evidence,target=name))
+        if not pose['clear']:
+            collision_bounds = bounds(pose['collisions'], .5)
+            fine = pose.get('fine_collisions', ())
+            explanation = '红色小格是碰撞形状与玩家占位的实际交集；它们不是应自动删除的方块清单。'
+            if fine:
+                corners = [corner for box in fine for corner in (box[:3], box[3:])]
+                if collision_bounds:
+                    corners.extend((collision_bounds['lo'], collision_bounds['hi']))
+                collision_bounds = bounds(corners, 0)
+                evidence = dict(evidence, fine_collisions=fine[:32], fine_collision_boxes=len(fine))
+                explanation = '红色标记标出了玩家身体碰到的形状，细件按原版碰撞盒定位。'
+            issues.append(item('pose_collision',name+'：玩家身体与方块相交', explanation,
+                               ['先确认脚底点是否落在地面顶面，而不是落在地板内部。','若坐标正确，再局部调整顶构、突出物或通路宽度；保留承重与保护区。',
+                                '完成修改后重新检查，再在游戏中验证。'],
+                               location=collision_bounds or location,evidence=evidence,target=name))
         if not pose['supported']:issues.append(item('pose_support',name+'：脚下没有可靠支撑','碰撞引擎未在这个脚底高度确认可站立的地面；悬空点或不匹配的半砖高度也会导致此结果。',['把脚底Y设为真实地面顶面高度；半砖可能需要半格高度。','若设计确实缺地面，先规划连续平台、台阶及承托，保留必要路线。'],location=location,evidence=evidence,target=name))
     for target in report.get('targets',[]):
         if target.get('reachable'):continue

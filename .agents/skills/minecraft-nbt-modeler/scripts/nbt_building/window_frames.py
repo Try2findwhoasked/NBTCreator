@@ -9,6 +9,8 @@ from nbt_registry import effective
 from nbt_building.architectural_bay import curve
 
 PROFILES=('sash_window','classical_window','round_arch_window','pointed_arch_window')
+SILL_PROFILES=('recessed_window', *PROFILES)
+DEFAULT_SILL_MATERIAL='smooth_quartz_slab[type=bottom,waterlogged=false]'
 FIELDS=('panes','head','dentils','cornice_material','bar_material','lights','tracery','glass_palette','detail_material')
 
 
@@ -26,10 +28,18 @@ def glass_palette(form):
     return result
 
 
-def slab(value,kind):
+def sill_material(form):
+    value=state(form.get('sill_material', DEFAULT_SILL_MATERIAL))
+    name,props=effective(value)
+    if not name.endswith('_slab') or props['type'] not in ('bottom','top') or props['waterlogged']!='false':
+        raise ValueError('窗台须使用未含水的下半砖或上半砖')
+    return value
+
+
+def cornice_material(value):
     value=state(value);name,props=effective(value)
-    if not name.endswith('_slab') or props['type']!=kind or props['waterlogged']!='false':
-        raise ValueError('窗台使用顶部半砖，檐口使用底部半砖，均须未含水')
+    if not name.endswith('_slab') or props['type']!='bottom' or props['waterlogged']!='false':
+        raise ValueError('窗上平檐口须使用未含水的下半砖')
     return value
 
 
@@ -52,7 +62,7 @@ def build_window(form,size,primary,accent):
     if any('glass' in effective(v)[0] for v in (primary,accent)):raise ValueError('窗框主体不能使用玻璃')
     palette=glass_palette(form);bar=full(form.get('bar_material',accent))
     if 'glass' in effective(bar)[0]:raise ValueError('窗棂和线脚不能使用玻璃材质')
-    sill=slab(form.get('sill_material','smooth_quartz_slab[type=top,waterlogged=false]'),'top')
+    sill=sill_material(form)
     recess=form.get('recess',min(2,z));glazing=form.get('glazing',True)
     if not 1<=recess<d:raise ValueError('玻璃退进必须位于1到画布深度-1')
     if 2*b>=min(w,h):raise ValueError('框边厚没有留下窗孔')
@@ -118,7 +128,7 @@ def build_window(form,size,primary,accent):
         box([x//2,top-1,0],[x//2,top,0],detail)
         if head=='cornice':
             name,_=effective(sill)
-            cap=slab(form.get('cornice_material',name+'[type=bottom,waterlogged=false]'),'bottom')
+            cap=cornice_material(form.get('cornice_material',name+'[type=bottom,waterlogged=false]'))
             box([0,y,0],[x,y,z],cap)
         else:
             start=top+2

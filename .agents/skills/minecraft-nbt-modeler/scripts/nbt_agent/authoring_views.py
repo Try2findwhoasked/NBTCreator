@@ -2,6 +2,7 @@
 import hmac
 from nbt_agent import protocol
 from nbt_agent.authoring_tasks import overlaps, owned
+from nbt_agent.authoring_supervision import MANAGER_ACTIONS, participant_actions, scoped_participant, summary as supervision_summary
 from nbt_project.authoring_runs import check_references
 
 
@@ -28,7 +29,7 @@ PROMPTS = {
 
 BASE_ACTIONS = ('claim', 'heartbeat', 'release', 'brief', 'context', 'block_state')
 ROLE_ACTIONS = {'lead': ('inspect', 'issue', 'plan_merge', 'prepare_review', 'record_observation', 'save_draft'),
-                'region': ('issue', 'reissue', 'report_region'), 'component': ('submit',)}
+                'region': ('issue', 'reissue', 'report_region'), 'component': ('submit',) + MANAGER_ACTIONS}
 
 
 def valid_invite(package, session):
@@ -42,6 +43,8 @@ def scoped_schema(workspace, session):
     from nbt_project.prompts import inside
     folder = run_folder(workspace, session)
     run = json.loads(inside(workspace, folder / 'authoring.json').read_bytes())
+    if 'participant' in session:
+        return {'authoring.' + action for action in participant_actions(run, session)}
     package = run['packages'].get(session['package_id'])
     if not package:
         protocol.error('PACKAGE_ACCESS_DENIED', '工作包会话不存在')
@@ -53,6 +56,8 @@ def scoped_schema(workspace, session):
 
 
 def scoped_request(workspace, run, action, request, session):
+    if 'participant' in session:
+        return scoped_participant(run, action, request, session)
     package = (run or {}).get('packages', {}).get(session.get('package_id'))
     if not package or any(request[key] != session.get(key) for key in ('batch_id', 'run_id')):
         protocol.error('PACKAGE_ACCESS_DENIED', '会话不属于当前制作运行或工作包')
@@ -116,10 +121,13 @@ def summary(package):
     status = package['status']
     if status == 'in_progress':
         status = 'claimed' if protocol.lease_active(package) else 'pending'
-    return dict(id=package['id'], depth=package['depth'], revision=package['revision'],
+    result = dict(id=package['id'], depth=package['depth'], revision=package['revision'],
                 status=status, candidate_sha256=package.get('candidate_sha256'),
                 changed_positions=len(candidate['patches']) if candidate else 0,
                 components=candidate['components'] if candidate else [], report=report)
+    if 'supervision' in package:
+        result['supervision'] = supervision_summary(package)
+    return result
 
 
 def projection(workspace, folder, run, request):
@@ -152,7 +160,8 @@ def projection(workspace, folder, run, request):
             result['reviews'] = [{key: row[key] for key in ('sha256', 'ready', 'missing_rooms', 'missing_views', 'issues')}
                                  for row in run.get('reviews', {}).values()]
     elif section == 'brief':
-        fields = ('write_boxes', 'read_boxes', 'protected_boxes', 'components', 'expected_views', 'goal', 'required_checks')
+        fields = ('write_boxes', 'read_boxes', 'protected_boxes', 'components', 'expected_views', 'goal',
+                  'required_checks', 'detail_checks')
         result.update({key: package[key] for key in fields if key in package})
         result['budget'] = dict(max_written_positions=working.limits['max_written_positions'], max_changed_positions=working._budget())
         result['reference_refs'] = role_refs
