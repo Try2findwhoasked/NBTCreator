@@ -153,8 +153,11 @@ class Parametric(unittest.TestCase):
     model.put((x,y-1,z),'stone')
     self.assertTrue(check_routes(model,[4.5,1,2.5],{'top':[x+.5,y,z+.5]},max_poses=50000)['passed'])
   self.assertIn('facing=west',transformed_state('stone_brick_stairs[facing=south]',1,None))
-  with self.assertRaises(ValueError):
-   transformed_state('stone_brick_stairs[facing=south,shape=outer_left]',1,None)
+  corner='stone_brick_stairs[facing=south,shape=outer_left]'
+  turned=transformed_state(corner,1,None)
+  self.assertIn('facing=west',turned)
+  self.assertIn('shape=outer_left',turned)
+  self.assertIn('shape=outer_right',transformed_state(corner,0,'x'))
 
  def test_regenerate_locks_other_parts_and_binds_parent(self):
   original=dict(kind='pillar',size=[9,10,9],form=dict(capital_height=2))
