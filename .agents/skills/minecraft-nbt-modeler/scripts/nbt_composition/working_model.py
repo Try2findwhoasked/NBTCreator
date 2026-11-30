@@ -297,22 +297,23 @@ class WorkingModel:
         """Check every expected old state, then swap one complete candidate."""
         staged = self._stage_edits(edits)
         candidate, walls, _, _ = staged
-        if placement_owner:
-            placement_origins = {point(row['pos']): placement_owner for row in edits
-                                 if row['before'][0] != row['after'][0]}
-        proof = self._placement_neighbour_checks(candidate, placement_origins) if placement_origins else {}
+        proof = {}
+        if placement_owner or placement_origins:
+            proof = self._placement_neighbour_checks(candidate, edits, placement_owner, origins=placement_origins)
         self._check_edit_policies(candidate, walls, self.instances if instances is None else instances)
         result = self._adopt_edits(staged, instances)
         if proof:
             result['placement_neighbours'] = proof
         return result
 
-    def _placement_neighbour_checks(self, candidate, origins):
+    def _placement_neighbour_checks(self, candidate, edits, owner=None, *, origins=None):
         from nbt_building.stair_states import audit_stair_updates
         from nbt_building.wall_states import audit_wall_updates
         from nbt_connections import audit_fence_updates, audit_pane_updates
         from nbt_building.fixture_support import FixtureSupportBaseline
 
+        if origins is None:
+            origins = {point(row['pos']): owner for row in edits if row['before'][0] != row['after'][0]}
         result = {}
         for key, code, audit in (('stairs', 'STAIR_UPDATE_DRIFT', audit_stair_updates),
                                  ('panes', 'PANE_UPDATE_DRIFT', audit_pane_updates),
