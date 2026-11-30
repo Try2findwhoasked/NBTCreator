@@ -23,6 +23,16 @@ test('reference lighting records bounded direction, temperature, background and 
  assert.throws(()=>normalizeView({...view,lighting_options:{...lighting_options,temperature_kelvin:500}},[30,30,30]))
  assert.throws(()=>normalizeView({...view,lighting_options:{...lighting_options,background:[1.1,0,0]}},[30,30,30]))
 })
+test('local light spill can be bound independently of sunlight',()=>{
+ const camera={eye:[0,4,-20],target:[0,4,0]}
+ const normalize=lighting_options=>normalizeView({...camera,lighting_options},[30,30,30]).lighting_options
+ assert.deepEqual(normalize({emissive_scale:0}),{emissive_scale:0})
+ assert.deepEqual(normalize({background:[.2,.3,.4],direction:[.3,.8,.2],exposure:1.1,
+  temperature_kelvin:4200,emissive_scale:.5}),{direction:[.3,.8,.2],temperature_kelvin:4200,
+  background:[.2,.3,.4],exposure:1.1,emissive_scale:.5})
+ for(const invalid of [-.1,2.01,null,true,NaN])assert.throws(()=>normalize({emissive_scale:invalid}),/0\.\.2/)
+ assert.throws(()=>normalize({emissive_scale:.5,exposure:1}),/sunlight overrides/)
+})
 test('orthographic wheel changes scale without translating the eye or target',()=>{
  const {camera,handlers}=fixture();camera.projection='orthographic';camera.orthoHeight=20
  const before=structuredClone(camera.fixed)

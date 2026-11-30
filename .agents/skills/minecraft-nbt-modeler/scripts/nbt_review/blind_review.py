@@ -56,7 +56,7 @@ def _camera_matches(actual,requested):
     return actual.get('projection','perspective')==requested.get('projection','perspective')
 
 
-def _render(workspace,entry):
+def _render(workspace,entry,*,include_blocks=False):
     if not isinstance(entry,dict) or set(entry)!={'manifest','sha256'}:raise ValueError('渲染清单绑定无效')
     manifest=_workspace_path(workspace,entry['manifest']);report=_json(manifest,entry['sha256']);folder=manifest.parent
     if not isinstance(report,dict) or report.get('status')!='complete' or report.get('snapshot_file')!='snapshot.json':
@@ -68,7 +68,21 @@ def _render(workspace,entry):
         _workspace_path(workspace,report['source'])!=source or not preview_source_matches(source,snapshot)):
         raise ValueError('渲染制作源或分区已变化')
     if snapshot.get('preview_only'):checked_preview_snapshot(snapshot_file)
+    if include_blocks:
+        if snapshot.get('preview_only'):
+            blocks = {tuple(pos): value for pos, value in snapshot['master_blocks']}
+        else:
+            from nbt_task import load_snapshot_source
+            source_data = load_snapshot_source(source)
+            if source_data.geometry_sha256 != snapshot['geometry_sha256']:
+                raise ValueError('渲染快照的几何与制作源不一致')
+            blocks = source_data.model.blocks
+    # Keep the exact layer membership used to render the snapshot.
+    walls = (frozenset(tuple(pos) for pos in snapshot['wall_positions'])
+             if include_blocks and any(view.get('layer') in ('walls','body')
+                                       for view in report.get('views',[])) else None)
     # Only the source binding is needed below. Drop full voxel lists before reading the images.
+    preview_snapshot=snapshot_file if snapshot.get('preview_only') else None
     snapshot={key:snapshot[key] for key in ('source_sha256','binary_wall_mask_sha256','source_kind','assembly_partitions') if key in snapshot}
     camera=_workspace_path(workspace,report.get('camera_file'))
     if _hash(_read(camera))!=report.get('cameras_sha256'):raise ValueError('渲染相机文件已变化')
@@ -111,7 +125,14 @@ def _render(workspace,entry):
         checks.extend([(item['image'],item['image_sha256'],MAX_IMAGE),(item['metadata'],item['metadata_sha256'],MAX_MANIFEST)])
     if any(_hash(_read(file,limit))!=sha for file,sha,limit in checks) or not preview_source_matches(source,snapshot):
         raise ValueError('读取期间渲染证据发生变化')
-    return dict(manifest=manifest,manifest_sha256=entry['sha256'],report=report,source=source,images=loaded)
+    result = dict(manifest=manifest,manifest_sha256=entry['sha256'],report=report,source=source,images=loaded)
+    if preview_snapshot is not None:
+        result['preview_snapshot'] = preview_snapshot
+    if include_blocks:
+        result['block_states'] = blocks
+        if walls is not None:
+            result['wall_positions'] = walls
+    return result
 
 
 def _pair(workspace,entries):

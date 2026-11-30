@@ -154,10 +154,14 @@ def publish_render_manifest(output, source, snapshot_data, preview=None, preview
         if camera_file is not None and digest(camera_file)!=report.get('cameras_sha256'):
             raise ValueError('相机文件在渲染期间发生变化，不能接受输出')
         for item in report.get('images',[]):
-            for field,hash_field in (('image','sha256'),('metadata','metadata_sha256')):
-                name=item.get(field)
-                if not isinstance(name,str) or Path(name).name!=name or '/' in name or '\\' in name or digest(output/name)!=item.get(hash_field):
-                    raise ValueError('渲染图片或元数据在发布前发生变化')
+            files = [(item.get('image'), item.get('sha256')), (item.get('metadata'), item.get('metadata_sha256'))]
+            if 'detail_buffers' in item:
+                details = item['detail_buffers']
+                for layers in (details['files'], details.get('glazing_files', {})):
+                    files.extend((entry['file'], entry['sha256']) for entry in layers.values())
+            for name, sha256 in files:
+                if not isinstance(name,str) or Path(name).name!=name or '/' in name or '\\' in name or digest(output/name)!=sha256:
+                    raise ValueError('渲染图片、元数据或细节图层在发布前发生变化')
         binding=None
         if camera_bundle is not None or camera_bundle_sha256 is not None:
             if camera_bundle is None or camera_bundle_sha256 is None or camera_file is None or workspace is None:
@@ -233,6 +237,10 @@ def main():
     render.add_argument('--quality', choices=('balanced', 'high'), default='balanced')
     render.add_argument('--timeout-ms', type=int, default=60000)
     render.add_argument('--file-prefix', default='')
+    render.add_argument('--detail-buffers', action='store_true',
+                        help='Capture depth, normals and block indices in orthographic views up to 512 x 512')
+    render.add_argument('--glazing-buffers', action='store_true',
+                        help='Include standard buffers and additional geometry layers for actual glass mesh surfaces')
     render.add_argument('--browser-executable', type=Path)
     render.add_argument('--camera-bundle', type=Path, help='Registered reference camera bundle')
     render.add_argument('--camera-bundle-sha256', help='SHA256 of the registered camera bundle')
@@ -275,6 +283,10 @@ def main():
                    '--timeout', str(args.timeout_ms), '--defer-completion']
             if args.file_prefix:
                 cmd.extend(['--file-prefix', args.file_prefix])
+            if args.detail_buffers:
+                cmd.append('--detail-buffers')
+            if args.glazing_buffers:
+                cmd.append('--glazing-buffers')
             if args.browser_executable:
                 cmd.extend(['--browser-executable', str(args.browser_executable.resolve())])
             code = subprocess.call(cmd,env=render_env)

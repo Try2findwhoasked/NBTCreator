@@ -12,6 +12,7 @@ from nbt_assembly import Volume
 from nbt_refine import save_master
 from nbt_collision import check_routes
 from nbt_review.walk_view import inspect_walk
+from nbt_review.diagnostics import explain
 
 
 class WalkInspection(unittest.TestCase):
@@ -26,6 +27,22 @@ class WalkInspection(unittest.TestCase):
   self.model.put((1,2,1),'stone_bricks');save_master(self.source,self.model,set());self.request['source_sha256']=hashlib.sha256(self.source.read_bytes()).hexdigest()
   data=inspect_walk(self.request);self.assertFalse(data['report']['passed']);self.assertTrue(data['poses'][0]['collisions']);self.assertTrue(data['poses'][0]['supported']);self.assertFalse(data['poses'][0]['clear'])
   data=inspect_walk(dict(self.request,start=[4.5,2,1.5]));self.assertTrue(data['poses'][0]['clear']);self.assertFalse(data['poses'][0]['supported'])
+
+ def test_fixture_collision_names_the_native_box_without_claiming_a_whole_block(self):
+  self.model.put((1,2,1), 'chain[axis=y]')
+  save_master(self.source, self.model, set())
+  request = dict(self.request, source_sha256=hashlib.sha256(self.source.read_bytes()).hexdigest())
+  data = inspect_walk(request)
+  pose = data['poses'][0]
+  self.assertFalse(pose['clear'])
+  self.assertTrue(pose['supported'])
+  self.assertFalse(pose['collisions'])
+  expected = (1.40625,2,1.40625,1.59375,3,1.59375)
+  self.assertEqual(pose['fine_collisions'], [expected])
+  failure = next(row for row in explain('walk', data)['issues'] if row['code']=='pose_collision')
+  self.assertEqual(failure['bounds'], dict(lo=list(expected[:3]), hi=list(expected[3:])))
+  self.assertEqual(failure['evidence']['fine_collisions'], [expected])
+
  def test_candidate_is_checked_instead_of_base_and_stale_binding_rejected(self):
   self.model.box((4,1,0),(4,4,2),'stone_bricks');snapshot=self.folder/'candidate.json';snapshot.write_text(json.dumps(dict(preview_only=True,source_sha256=self.request['source_sha256'],size=list(self.model.size),geometry_sha256=self.model.fingerprint(),master_blocks=[[list(p),v] for p,v in self.model.blocks.items()])))
   result=inspect_walk(dict(self.request,geometry_sha256=self.model.fingerprint()),snapshot);self.assertFalse(result['report']['passed']);self.assertTrue(result['inspected_snapshot']);self.assertTrue(all(p['standing'] for p in result['poses']));self.assertEqual(result['report']['targets'][0]['reason'],'unreachable_with_walking_and_half_block_steps')

@@ -10,8 +10,8 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'.agents/skills/minecraft-nbt-modeler/scripts'))
 from nbt_project.architect import dispatch
-from nbt_building.plan import fingerprint,normalize,resolve
-from nbt_composition.working_model import WorkingModel,file_hash
+from nbt_building.plan import fingerprint,install_geometry,normalize,resolve
+from nbt_composition.working_model import ModelConflict,WorkingModel,file_hash
 
 
 def box_part(identifier,lo,size,role='structure',material='structure'):
@@ -485,6 +485,22 @@ class ArchitectureWorkflow(unittest.TestCase):
         model.instances['part_left']['recipe']['arguments']['graph']['objects'][0]['recipe']['arguments']['size'][1]=6
         with self.assertRaisesRegex(ValueError,'DESIGN_INVALID'):model.validate()
 
+    def test_generated_railing_is_checked_across_partition_seams(self):
+        model = WorkingModel(self.workspace, (36, 6, 8))
+        first = 'minecraft:spruce_fence[east=true,north=false,south=false,waterlogged=false,west=false]'
+        second = 'minecraft:spruce_fence[east=false,north=false,south=false,waterlogged=false,west=true]'
+        positions = {(31, 2, 4): (first, False), (32, 2, 4): (second, False)}
+        wrong = {**positions, (32, 2, 4): (second.replace('west=true', 'west=false'), False)}
+        with self.assertRaises(ModelConflict) as failure:
+            install_geometry(model, 'rail', wrong)
+        self.assertEqual(failure.exception.code, 'FENCE_UPDATE_DRIFT')
+        self.assertFalse(model.model.blocks)
+        self.assertFalse(model.instances)
+
+        self.assertEqual(install_geometry(model, 'rail', positions), ['rail_0_0_0', 'rail_1_0_0'])
+        self.assertEqual(model.model.get((31, 2, 4)), first)
+        self.assertEqual(model.model.get((32, 2, 4)), second)
+
     def test_stair_support_and_railing_are_real_geometry_and_rechecked_after_edits(self):
         spec=plan();spec['stairs'][0]['railing']=dict(state='spruce_fence',kerb_material='stone_bricks')
         result=dispatch(self.workspace,'plan-build',dict(plan=spec,save_draft={}))
@@ -694,6 +710,23 @@ class ArchitectureWorkflow(unittest.TestCase):
             self.assertEqual(check_use_face(model, model.architecture, space, dict(stop, use_face=dict(face, **fields)))['reason'], reason)
         model.model.put((19, 3, 6), 'glass')
         self.assertEqual(check_use_face(model, model.architecture, _Space(model.model), stop)['reason'], 'approach_obstructed')
+
+    def test_location_trace_detects_a_thin_corner_crossed_between_samples(self):
+        from nbt_assembly import Volume
+        from nbt_building.intent import visible_location
+        model = Volume([12, 8, 12])
+        model.put((5, 3, 5), 'spruce_trapdoor[facing=south,open=true]')
+        eye, aim = [1.5, 3.75, 7.4275], [9.5, 3.75, 3.4275]
+        trace = visible_location(model, eye, aim, aim, 60)
+        self.assertEqual(trace['blocker'], [5, 3, 5])
+        self.assertFalse(trace['uncertain'])
+        model.put((5, 3, 5), 'spruce_trapdoor[facing=north,open=true]')
+        self.assertTrue(visible_location(model, eye, aim, aim, 60)['passed'])
+        model.put((5, 3, 5), 'lectern[facing=north]')
+        eye, aim = [5.5, 4.05, 3.5], [5.5, 4.05, 8.5]
+        trace = visible_location(model, eye, aim, aim, 60)
+        self.assertEqual(trace['blocker'], [5, 3, 5])
+        self.assertAlmostEqual(trace['hit_distance'], 1.5 + .6041666875)
 
     def test_location_coverage_requires_the_assigned_image_observation(self):
         from nbt_building.intent import observed_locations, visible_location

@@ -5,6 +5,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import net from 'node:net'
 import {aiGroupMatches,aiComponentCamera} from './src/ai-component.mjs'
 import {validateAICandidate} from './src/ai-candidate.mjs'
+import {validEditSelection} from './src/edit-selection-shape.mjs'
 const SHA=/^[a-f0-9]{64}$/
 const plain=value=>value&&typeof value==='object'&&!Array.isArray(value)
 const keys=(value,allowed)=>plain(value)&&Object.keys(value).every(key=>allowed.includes(key))
@@ -25,7 +26,12 @@ export function validateSessionState(value,hash){
  if(value.operations_text!==null&&(typeof value.operations_text!=='string'||value.operations_text.length>6*1024*1024))throw Error('工具序列草稿过大')
  if(!plain(value.controls)||Object.keys(value.controls).length>150||Object.entries(value.controls).some(([id,v])=>!/^[a-z][a-z0-9-]{0,60}$/.test(id)||!['string','boolean'].includes(typeof v)||(typeof v==='string'&&v.length>6*1024*1024)))throw Error('编辑控件草稿无效')
  const view=value.view
- if(!keys(view,['mode','quality','camera','cuts','layer','cut','show_selection','image_hash','image_name','comparison','preview_settings'])||!['images','3d'].includes(view.mode)||!['fast','balanced'].includes(view.quality)||!['all','body','walls'].includes(view.layer)||!Number.isInteger(view.cut)||typeof view.show_selection!=='boolean')throw Error('视口草稿无效')
+ if(!keys(view,['mode','quality','camera','cuts','layer','cut','show_selection','image_hash','image_name','comparison','preview_settings','edit_selection'])||!['images','3d'].includes(view.mode)||!['fast','balanced'].includes(view.quality)||!['all','body','walls'].includes(view.layer)||!Number.isInteger(view.cut)||typeof view.show_selection!=='boolean')throw Error('视口草稿无效')
+ if(view.edit_selection){
+  const {lo,hi,shape}=view.edit_selection
+  if(!keys(view.edit_selection,['lo','hi','shape'])||!validEditSelection(shape,{lo,hi})
+    ||value.settings.whole_region||JSON.stringify([lo,hi])!==JSON.stringify([value.settings.lo,value.settings.hi]))throw Error('草稿选区与范围不符')
+ }
  if(view.camera){if(!keys(view.camera,['eye','target','up','fov'])||!['eye','target','up'].every(key=>Array.isArray(view.camera[key])&&view.camera[key].length===3&&view.camera[key].every(Number.isFinite))||!Number.isFinite(view.camera.fov)||view.camera.fov<=0||view.camera.fov>=180||Math.hypot(...view.camera.eye.map((v,i)=>v-view.camera.target[i]))<1e-6||Math.hypot(...view.camera.up)<1e-6)throw Error('草稿相机无效')}
  if(!Array.isArray(view.cuts)||view.cuts.length>8||view.cuts.some(c=>!keys(c,['axis','position','removed_side'])||!['x','y','z'].includes(c.axis)||!Number.isFinite(c.position)||!['above','below'].includes(c.removed_side)))throw Error('草稿剖切无效')
  if(view.image_hash!==null&&!SHA.test(view.image_hash))throw Error('草稿图片绑定无效')

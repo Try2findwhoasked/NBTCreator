@@ -117,6 +117,11 @@ class ModellingTest(unittest.TestCase):
         edits, _ = modelling_plan(self.model, op)
         self.assertEqual(effective(dict(edits)[(12, 2, 10)])[1]['facing'], 'east')
         self.model.put((2, 2, 2), 'oak_stairs[facing=north,shape=inner_left]')
+        edits, _ = modelling_plan(self.model, op)
+        self.assertEqual(effective(dict(edits)[(12,2,10)])[1]['shape'], 'inner_left')
+        edits, _ = modelling_plan(self.model, mirror)
+        self.assertEqual(effective(dict(edits)[(11,2,10)])[1]['shape'], 'inner_right')
+        self.model.put((2, 2, 2), 'rail')
         with self.assertRaisesRegex(ValueError, 'does not support this state family'):
             modelling_plan(self.model, op)
 

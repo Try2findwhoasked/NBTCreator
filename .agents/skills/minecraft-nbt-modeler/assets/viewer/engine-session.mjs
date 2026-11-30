@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 
-export function createEngineSession({workspace,python='python',script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../scripts/nbt_engine_session.py'),timeoutMs=30000,idleMs=30000,maxPending=32}={}){
+export function createEngineSession({workspace,packageSession,python='python',script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../scripts/nbt_engine_session.py'),timeoutMs=30000,idleMs=30000,maxPending=32}={}){
  workspace=path.resolve(workspace)
  let worker=null,current=null,closed=false,idleTimer,buffer=Buffer.alloc(0),starts=0
  const queue=[]
@@ -13,7 +13,7 @@ export function createEngineSession({workspace,python='python',script=path.resol
  function finish(error,value){if(!current)return;const task=current;current=null;clearTimeout(task.timer);task.signal?.removeEventListener('abort',task.abort);error?task.reject(error):task.resolve(value);pump()}
  function stop(){clearTimeout(idleTimer);const old=worker;worker=null;buffer=Buffer.alloc(0);if(old){old.stdin.destroy();old.kill()}return old}
  function start(){
-  starts++;const child=spawn(python,['-u','-B',script,'--workspace',workspace],{cwd:path.dirname(script),shell:false,windowsHide:true,env:{...process.env,PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8'}});worker=child;buffer=Buffer.alloc(0)
+  starts++;const child=spawn(python,['-u','-B',script,'--workspace',workspace,...(packageSession?['--package-session',packageSession]:[])],{cwd:path.dirname(script),shell:false,windowsHide:true,env:{...process.env,PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8'}});worker=child;buffer=Buffer.alloc(0)
   child.stdin.on('error',()=>{})
   child.stderr.on('data',()=>{})
   child.stdout.on('data',chunk=>{

@@ -39,6 +39,14 @@ Windows 终端可用 `NBTCreator-MCP.cmd --workspace "D:\Projects\建筑 工作�
 
 服务通过 `initialize` 协商 MCP 版本，然后接收 `notifications/initialized`。工具以 `tools/list` 所列为准。默认允许查询和生成审阅辅助产物。`--allow-write` 开放 machine 写入，必须提供稳定的 `request_id`。`--package-session` 从宿主指定的 JSON 读取工作包邀请或租约。此时工具列表和每次操作按引擎的工作包权限检查，并仅提供该工作包可用的制作动作。认领后的租约应由宿主写回同一会话文件，凭据通过服务启动配置和机器接口管理。
 
+### 三级工作包提交
+
+从受限会话读取签发简报，再用 authoring.context 查询必读页。用 page 查单页，用 pages 请求至多八页。连续的 MCP 读页可复用已校验的制作基线。回执会绑定当前工作包、修订及租约。
+
+批量编辑通过 authoring.try_edit 试摆，家具和安装关系通过 authoring.try_place 试摆。用 authoring.submit 提交同一组操作或摆放计划，并带上对应的试摆哈希及方块页回执。逐格补丁也使用 authoring.submit。三种提交形式的字段见[分区建模](../../.agents/skills/minecraft-nbt-modeler/references/authoring-workflow.md)。
+
+### 建筑修改任务
+
 对于建筑修改任务，调用 `tasks.claim` 后，将任务的 `id`、回执中的 `lease_token` 和 `lease.fence` 一并放入 `model.commit` 的 `task_lease`。提交后用该租约、最新任务修订号以及新制作源和 SHA256 调用 `tasks.record`。已有本地任务会话也可继续传 `task_session`，一次提交只提供其中一种。
 
 超时、取消和进程异常后，写入结果可能需要回读。按 machine 契约查询当前状态，或用相同 `request_id` 和相同参数查询或恢复原来的操作。桌面会在随后收到请求时重启服务，已经发出的请求由调用方处理回执。

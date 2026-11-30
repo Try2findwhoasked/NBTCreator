@@ -26,6 +26,11 @@ NBTCreator 的文档按使用指南、开发维护和历史记录归类。首次
 | [创作 CLI 的 Agent 可理解性评估](development/AUTHORING_CLI_DISCOVERABILITY.md) | 命令查找、请求字段、回执接力、错误诊断与改进验收 |
 | [架构与文件结构](development/ARCHITECTURE.md) | 运行边界、任务生命周期、源码与创作目录、发布门禁 |
 | [建筑质量评分与建模反馈设计](development/BUILDING_QUALITY_FEEDBACK.md) | 五维量表、版本证据、建模反馈与替换验收 |
+| [整栋建筑效果研究](development/BUILDING_QUALITY_RESEARCH.md) | 跨构造设计、玩家视线、局部精修及对照实验建议 |
+| [细部生成引擎调研](development/DETAIL_ENGINE_RESEARCH.md) | 构造图、约束求解、局部修复及候选验收 |
+| [细部生成与卷积评分实施方案](superpowers/plans/2026-11-28-detail-engine-integration.md) | 分支基线、构造搜索、监理接入与对照验收 |
+| [建筑细节量化与修复候选评估](development/BUILDING_DETAIL_METRICS_RESEARCH.md) | 构件关系、多尺度测量、候选排序及真人验证的研究综述 |
+| [Minecraft 建筑频域细化的相关研究](development/SPECTRAL_BUILDING_DETAIL_PRIOR_ART.md) | 条件扩散、几何风格化与方块编辑先例，以及同尺度残差的验证设计 |
 | [构建与发布](development/CI_CD.md) | CI 门禁、完整包与分离包、版本标签和发布边界 |
 | [API 与 Skill 集成](development/API_INTEGRATION.md) | 连接配置、任务类型、发送范围、取消重试和机器接口 |
 | [内部 AI 与对外 Skill](development/INTERNAL_AI.md) | 工作流资料、创作偏好、请求参数、增量返回和诊断 |

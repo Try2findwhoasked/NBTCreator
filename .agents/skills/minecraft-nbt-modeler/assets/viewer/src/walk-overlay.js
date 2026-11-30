@@ -8,7 +8,16 @@ export function walkOverlay(){
  function box(lo,hi,color,opacity,cuts){const b=clippedBox(lo,hi,cuts);if(!b)return;const object=new Mesh(new BoxGeometry(...b.hi.map((n,i)=>n-b.lo[i])),new MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,depthTest:false,toneMapped:false}));object.position.set(...b.lo.map((n,i)=>(n+b.hi[i])/2));add(object)}
  function update(data,options,cuts){
   clear();if(!data||options.enabled===false)return
-  for(const pose of data.poses){box(pose.lo,pose.hi,pose.standing?0x42b7f5:0xff425b,.28,cuts);poseCount++;for(const p of pose.collisions)box(p,p.map(n=>n+.5),0xff425b,.8,cuts)}
+  for (const pose of data.poses) {
+   box(pose.lo, pose.hi, pose.standing ? 0x42b7f5 : 0xff425b, .28, cuts)
+   poseCount++
+   for (const p of pose.collisions) {
+    box(p, p.map(n => n + .5), 0xff425b, .8, cuts)
+   }
+   for (const bounds of pose.fine_collisions ?? []) {
+    box(bounds.slice(0, 3), bounds.slice(3), 0xff425b, .8, cuts)
+   }
+  }
   const path=data.report.targets[options.target??0]?.path??[],vertices=[]
   for(let i=1;i<path.length;i++){
    let a=path[i-1].map((n,j)=>n+(j===1?.06:0)),b=path[i].map((n,j)=>n+(j===1?.06:0)),visible=true

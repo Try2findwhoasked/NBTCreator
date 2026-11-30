@@ -28,7 +28,7 @@ def listing(arguments=None, workspace=None):
                 coordinates='局部XYZ，包含两端；曲面模板位于XY平面且Z=0；墙饰背面Z=0，楼梯沿+Z上升；放置旋转、镜像由structure_place处理',
                 model_modified=False)
 
-def compile_object(workspace, arguments):
+def compile_object(workspace, arguments, *, legacy_window_sill=False):
     from nbt_agent.structure import _schema, definitions, build
     _schema(arguments,definitions()['parametric_compile']['parameters'],'参数化构件')
     if arguments['kind']=='spectral_repeat':
@@ -40,7 +40,11 @@ def compile_object(workspace, arguments):
         from nbt_building.curve_stencils import compile_stencil
         return compile_stencil(workspace,arguments)
     original_arguments=arguments
-    from nbt_building.window_frames import PROFILES as WINDOW_PROFILES
+    from nbt_building.window_frames import PROFILES as WINDOW_PROFILES, SILL_PROFILES
+    form=arguments.get('form',{})
+    if (legacy_window_sill and arguments['kind']=='frame' and form.get('profile') in SILL_PROFILES
+            and 'sill_material' not in form):
+        arguments=dict(arguments,form=dict(form,sill_material='smooth_quartz_slab[type=top,waterlogged=false]'))
     if arguments.get('form',{}).get('profile') in WINDOW_PROFILES and arguments.get('ornament',{}).get('profile','none')!='none':
         raise ValueError('花式窗型使用自身窗棂与线脚，不叠加会覆盖玻璃的通用ornament')
     from nbt_building.object_forms import THEMES
@@ -51,8 +55,9 @@ def compile_object(workspace, arguments):
             arguments['form']={'pitch':arguments['spacing'],**arguments['form']}
     kind=arguments['kind'];style=arguments.get('style','classic');w,h,d=arguments['size'];x,y,z=w-1,h-1,d-1
     slender_beam=kind=='beam' and arguments.get('form',{}).get('profile')=='rectangular'
-    if w<3 or min(h,d)<(1 if slender_beam else 3):
-        raise ValueError('矩形梁跨度至少3格、截面至少1格；其他构件每轴至少3格')
+    low_table = kind == 'table' and style == 'open'
+    if w < 3 or h < (1 if slender_beam else 2 if low_table else 3) or d < (1 if slender_beam else 3):
+        raise ValueError('矩形梁跨度至少3格、截面至少1格；开放式桌高至少2格；其他尺寸至少3格')
     from nbt_building.structural_members import selected
     if selected(kind,arguments.get('form',{})):
         if style!='classic' or set(original_arguments)&{'spacing','thickness'}:

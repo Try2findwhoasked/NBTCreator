@@ -59,6 +59,10 @@ def inspect_run(workspace, run, view='compact'):
             redacted = {key: redacted[key] for key in ('id', 'parent_id', 'depth', 'revision', 'status')}
         else:
             redacted.pop('candidate', None)
+            if 'supervision' in package:
+                from nbt_agent.authoring_supervision import inspected_summary
+                redacted['supervision'] = inspected_summary(workspace, package,
+                                                             references_current=not result['reference_issues'])
         packages.append(redacted)
     result['packages'] = packages
     if view == 'full':
@@ -91,6 +95,36 @@ def open_baseline(workspace, run, *, check_parent=True):
     if check_parent:
         working._assert_parent(working._building)
     return working
+
+
+class AuthoringContextReader:
+    """Retain the last verified read-only baseline for a local engine session."""
+    def __init__(self):
+        self.entry = None
+
+    def open(self, workspace, run):
+        binding = run['baseline']
+        if self.entry and self.entry[:2] == (workspace, binding):
+            _, _, working, geometry_sha256 = self.entry
+            try:
+                from nbt_project.web_paths import project_paths
+
+                source = inside(workspace, binding['source'])
+                coordinates = binding.get('coordinates')
+                same_coordinates = not coordinates or bound_file(workspace, coordinates['path']) == working.context_binding[0]
+                managed = (project_paths(source)['version'] / 'model-version.json').is_file()
+                if source == working.source and same_coordinates and managed == bool(working._version_binding):
+                    working._unchanged()
+                    working._assert_parent(working._building)
+                    return working, geometry_sha256
+            except (ValueError, OSError):
+                # Reopen to apply the same failure and replacement rules as a cold request.
+                pass
+            self.entry = None
+        working = open_baseline(workspace, run)
+        geometry_sha256 = working.model.fingerprint()
+        self.entry = (workspace, binding, working, geometry_sha256)
+        return working, geometry_sha256
 
 
 def bind_baseline(workspace, run, request):
@@ -161,13 +195,22 @@ def run_folder(workspace, request):
     return directory
 
 
-def dispatch(workspace, action, request, *, session=None):
+def dispatch(workspace, action, request, *, session=None, context_reader=None):
     from nbt_agent import authoring_tasks
     from nbt_composition import authoring_merge
 
     workspace = Path(workspace).resolve()
     folder = run_folder(workspace, request)
     file = inside(workspace, folder / 'authoring.json')
+    if action == 'supervision_material_preview':
+        from nbt_agent.authoring_material_preview import dispatch_material_preview
+        return dispatch_material_preview(workspace,folder,file,request,session=session)
+    if action == 'supervision_reference_preview':
+        from nbt_agent.authoring_reference_preview import dispatch_reference_preview
+        return dispatch_reference_preview(workspace,folder,file,request,session=session)
+    if action in ('supervision_alignment_followup','supervision_shape_followup','supervision_relief_followup'):
+        from nbt_agent.authoring_followup import dispatch_followup
+        return dispatch_followup(workspace,folder,file,request,action,session=session)
     with index_lock(workspace, folder, timeout=15):
         run = json.loads(file.read_bytes()) if file.is_file() else None
         if run is None and action != 'create':
@@ -178,13 +221,18 @@ def dispatch(workspace, action, request, *, session=None):
         if action == 'inspect':
             return inspect_run(workspace, run, request.get('view', 'compact'))
         if action == 'context':
-            return authoring_tasks.package_context(workspace, run, request)
+            return authoring_tasks.package_context(workspace, run, request, reader=context_reader)
+        if action in ('try_edit', 'try_place'):
+            return authoring_tasks.dispatch(workspace, run, action, request)
         if action == 'brief':
             from nbt_agent.authoring_views import projection
             return projection(workspace, folder, run, request)
         if action == 'block_state':
             from nbt_agent.authoring_views import block_state
             return block_state(workspace, run, request)
+        if action in ('supervision_status', 'supervision_context', 'supervision_detail_search'):
+            from nbt_agent import authoring_supervision
+            return authoring_supervision.dispatch(workspace, folder, run, action, request)
         cached = protocol.replay(workspace, run or {}, action, request)
         if cached is not None:
             return cached
@@ -222,6 +270,9 @@ def dispatch(workspace, action, request, *, session=None):
                 check_references(workspace, run)
                 open_baseline(workspace, run)
                 result = report_region(run, request)
+            elif action.startswith('supervision_'):
+                from nbt_agent import authoring_supervision
+                result = authoring_supervision.dispatch(workspace, folder, run, action, request)
             else:
                 result = authoring_tasks.dispatch(workspace, run, action, request)
         protocol.receipt(workspace, run, action, request, result)

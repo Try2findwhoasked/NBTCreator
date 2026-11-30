@@ -87,7 +87,8 @@ def inspect_walk(request, snapshot=None):
                             cells.append([x*.5,y*.5,z*.5])
         return dict(name=name, feet=feet, lo=lo, hi=hi, outside=outside,
                     supported=space.supported(feet), clear=space.clear_player_sweep(feet,feet),
-                    standing=space.standing(feet), collisions=cells)
+                    standing=space.standing(feet), collisions=cells,
+                    fine_collisions=list(space.fine_collisions(lo, hi)))
 
     result = dict(schema_version=1, source_sha256=source_hash, geometry_sha256=geometry,
                   context_sha256=context_hash, size=list(model.size), report=report,

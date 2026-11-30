@@ -14,7 +14,7 @@ from nbt_model import AIR, AIR_NAMES, state
 
 
 KINDS = {'geometry', 'morphology', 'diffusion', 'explosion', 'scatter',
-         'copy_region', 'repeat_region', 'transform_region', 'replace', 'paste_component', 'auto_road', 'selection_replace', 'align_region', 'array_region', 'auto_stairs', 'terrain_road', 'auto_roof'}
+         'copy_region', 'repeat_region', 'transform_region', 'replace', 'paste_component', 'auto_road', 'selection_replace', 'align_region', 'array_region', 'auto_stairs', 'terrain_road', 'auto_roof', 'pendant_lights'}
 NEIGHBOURS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 
 
@@ -50,9 +50,14 @@ def transformed_state(value, turns, mirror):
         return value
     allowed={'axis', 'facing', 'waterlogged'}
     if name in ('minecraft:lantern','minecraft:soul_lantern'):allowed.add('hanging')
+    if name=='minecraft:barrel':allowed.add('open')
+    if name=='minecraft:lectern':allowed.update(('has_book','powered'))
     if name.endswith('_leaves'):allowed.update(('distance','persistent'))
-    if name.endswith('_stairs') and props.get('shape')=='straight':
+    stairs = name.endswith('_stairs')
+    if stairs:
         allowed.update(('half','shape'))
+    if name == 'minecraft:chiseled_bookshelf':
+        allowed.update(f'slot_{index}_occupied' for index in range(6))
     if name.endswith('_slab'):
         allowed.add('type')
     if name.endswith('_trapdoor'):
@@ -71,6 +76,10 @@ def transformed_state(value, turns, mirror):
         return directions[(directions.index(direction)+turns)%4]
     if props.get('facing') in directions:
         props['facing'] = transform_direction(props['facing'])
+    if stairs and mirror in ('x', 'z') and props['shape'] != 'straight':
+        # Preserve the reflected half-block shape before neighbour updates.
+        category, hand = props['shape'].split('_')
+        props['shape'] = f"{category}_{'right' if hand == 'left' else 'left'}"
     if connected:
         connections = {transform_direction(direction): props[direction] for direction in directions}
         props.update(connections)
@@ -163,6 +172,9 @@ def modelling_plan(model, operation, protected=()):
     if kind == 'auto_roof':
         from nbt_building.roofs import roof_plan
         return roof_plan(model, operation, protected)
+    if kind == 'pendant_lights':
+        from nbt_building.pendants import pendant_lights_plan
+        return pendant_lights_plan(model, operation, protected)
     if kind == 'terrain_road':
         from nbt_geometry.terrain_roads import terrain_road_plan
         return terrain_road_plan(model, operation, protected)

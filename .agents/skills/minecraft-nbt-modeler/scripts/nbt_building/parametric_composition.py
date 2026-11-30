@@ -43,10 +43,19 @@ def compose(workspace, arguments):
 
 
 def regenerate(workspace, arguments):
-    before = compile_object(workspace, arguments['original'])
+    from nbt_building.window_frames import SILL_PROFILES
+    original = arguments['original']
+    form = original.get('form', {})
+    before = compile_object(workspace, original)
+    legacy_window_sill = (before['recipe_sha256'] != arguments['original_recipe_sha256']
+                          and original['kind'] == 'frame' and form.get('profile') in SILL_PROFILES
+                          and 'sill_material' not in form)
+    if legacy_window_sill:
+        # Only reuse the historical sill geometry when its full recipe hash matches.
+        before = compile_object(workspace, original, legacy_window_sill=True)
     if before['recipe_sha256'] != arguments['original_recipe_sha256']:
         raise ValueError('原始配方哈希不匹配')
-    candidate = compile_object(workspace, arguments['replacement'])
+    candidate = compile_object(workspace, arguments['replacement'], legacy_window_sill=legacy_window_sill)
     part = arguments['part']
     if (arguments['original']['kind'] != arguments['replacement']['kind']
         or before['spec']['size'] != candidate['spec']['size']

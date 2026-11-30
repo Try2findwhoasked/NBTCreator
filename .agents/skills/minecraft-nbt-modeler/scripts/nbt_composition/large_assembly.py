@@ -322,6 +322,7 @@ def _workspace_path(workspace, value):
         if part.is_symlink() or (hasattr(part,'is_junction') and part.is_junction()):
             raise ValueError('工作区路径不能包含符号链接或联接')
     candidate = candidate.resolve()
+    workspace = workspace.resolve()
     try:
         relative = candidate.relative_to(workspace)
     except ValueError:

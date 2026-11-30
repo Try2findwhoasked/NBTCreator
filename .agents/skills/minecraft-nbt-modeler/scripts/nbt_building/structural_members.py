@@ -10,7 +10,7 @@ from nbt_collision import collision_cells
 PROFILES={'beam':('rectangular','i_section','box_section'),
           'bracket':('knee_brace','angle_bracket'),
           'frame':('doorway','recessed_window')}
-from nbt_building.window_frames import PROFILES as WINDOW_PROFILES
+from nbt_building.window_frames import PROFILES as WINDOW_PROFILES, sill_material
 PROFILES['frame']+=WINDOW_PROFILES
 
 
@@ -103,14 +103,8 @@ def generate(kind,form,size,box,primary,accent,*,window_sill=None):
             name,_=effective(glass)
             if name not in ('minecraft:glass','minecraft:tinted_glass') and not name.endswith('_stained_glass'):
                 raise ValueError('玻璃材质须使用原版完整玻璃方块')
-            sill=window_sill
-            if sill is None:
-                sill=state(form.get('sill_material','smooth_quartz_slab[type=top,waterlogged=false]'))
-                name,props=effective(sill)
-                if not name.endswith('_slab') or props.get('type')!='top' or props.get('waterlogged')!='false':
-                    raise ValueError('前挑窗台须为未含水的顶部半砖')
             box([b,0,front],[x-b,b-1,z],grain(accent,'x'))
-            box([0,0,0],[x,0,0],sill)
+            box([0,0,0],[x,0,0],sill_material(form) if window_sill is None else window_sill)
             part('sill',[0,0,0],[x,b-1,z])
             if glazing:box([b,b,recess],[x-b,y-b,recess],glass)
             # Keep this region even for glazing=false, so local regeneration

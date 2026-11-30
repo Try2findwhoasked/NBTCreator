@@ -63,7 +63,7 @@
 | frame | 素面、十字或竖梃门窗框 | 局部 XY 洞口，深度沿 Z；不生成玻璃或门扇 |
 | pedestal | 方形、层叠或圆形基座 | 底面支撑 |
 
-必需参数 `kind`、`size:[X,Y,Z]`，通常每轴3～32；矩形梁截面支持1格，柱高最多64。默认 `style=classic`（框架收边）；`stepped` 增加层叠、加厚或侧边；`open` 减少围合、背板或填充。样式按对象解释，新固定截面按下节约束执行；不能将它们视作统一风格的完成建筑模板。
+必需参数 `kind`、`size:[X,Y,Z]`，通常每轴3～32；矩形梁截面支持1格，开放式桌高支持2格，柱高最多64。默认 `style=classic`（框架收边）；`stepped` 增加层叠、加厚或侧边；`open` 减少围合、背板或填充。样式按对象解释，新固定截面按下节约束执行；不能将它们视作统一风格的完成建筑模板。
 
 `material` 控制主体，`accent` 控制收边；必须是 Java 1.20.1 合法状态且非空气。`spacing=3`（2～8）控制墙饰分格、吊顶梁格、架层与植物阵列；`thickness=1`（1～3，须小于 X/Z 的一半）控制框边、柱体留边和家具支腿；不影响不使用这些构造的对象。`foliage` 控制盆栽/花槽叶片，默认持久橡树叶。`stair_material` 单独控制阶面，必须为朝 south、bottom、straight、waterlogged=false 的原版楼梯，默认石砖楼梯；material 不替换阶面。name 可选，max_changed_blocks 默认65536，可降低预算。
 
@@ -119,13 +119,13 @@ size 是整体设计包围空间，部分对象为薄浮雕或悬挂构造，不
 | bracket-timber-knee | 背部立杆、顶部横杆、面接触的斜杆，保留三角留空 | knee_brace |
 | bracket-steel-angle | 薄 L 形托架，不填满三角区 | angle_bracket |
 | frame-timber-doorway | 两侧门梃与顶楣，无底部横槛，默认仅1格厚 | doorway |
-| frame-recessed-window | 框、后退玻璃和前挑顶部半砖窗台 | recessed_window |
+| frame-recessed-window | 框、后退玻璃和前挑半砖窗台 | recessed_window |
 
 梁的 size 为沿 X 的长度、截面高 Y、截面宽 Z。矩形梁跨度至少3格，截面可小到1×1格；其他构件每轴仍至少3格。I/箱梁 `border=1..3`，必须满足 `2*border < min(Y,Z)`。矩形梁不使用 border；主体控制中段，accent 控制两端，默认两者同材。I/箱梁主体控制腹板，accent 控制翼缘，默认同色。裸木材 ID 按杆件方向设 axis；显式提供 axis 时保留作者状态。
 
 托架背面为 Z=0，向 +Z 挑出，顶部承接上部构件。`border` 控制杆件厚度，实体位于 X 中线，不用填满画布宽度。背部与顶杆用主体，斜杆用 accent；默认同材。改变整体方向仍通过显式 quarter_turns，接口随放置旋转。
 
-门框 `frame_depth` 默认1，不大于画布深度。净门洞从 Y=0 开始，不自动加门扇；现有墙上的开洞仍经工作模型受检修改完成。窗框正面朝 -Z，框从 Z=1 开始，`recess` 默认2且须位于1到深度-1。`glazing=false` 移除玻璃但保留框体。`glass_material` 只接受完整玻璃方块，`sill_material` 只接受未含水顶部半砖，以便与后方框底形成真实接触。示例：
+门框 `frame_depth` 默认 1，不大于画布深度。净门洞从 Y=0 开始，现有墙上的开洞仍经工作模型受检修改完成。窗框正面朝 -Z，框从 Z=1 开始，`recess` 默认 2 且须位于 1 到深度减 1。`glazing=false` 移除玻璃但保留框体。`glass_material` 接受完整玻璃方块。`sill_material` 缺省为石英下半砖。裸半砖 ID 沿用原版下半砖默认状态。用 `type=bottom` 或 `type=top` 显式选下半砖或上半砖，窗台要求 `waterlogged=false`。已有配方明确指定的朝向继续生效。
 
 ```json
 {"kind":"frame","size":[5,5,3],"material":"white_concrete","accent":"white_concrete","form":{"profile":"recessed_window","recess":2,"glazing":true,"glass_material":"glass","sill_material":"smooth_quartz_slab[type=top]"}}
@@ -148,7 +148,7 @@ size 是整体设计包围空间，部分对象为薄浮雕或悬挂构造，不
 | round_arch_window | 圆弧拱框、前方楔石，lights 控制竖向分栏。玻璃服从真实弧形，不用矩形不透明板补背面。 |
 | pointed_arch_window | 默认双光尖拱、玫瑰窗和连接杆；复用建筑窗棂生成器。复杂窗棂至少11×15格，固定 border=1、lights=2。tracery=false 可做较简洁分栏尖拱窗。 |
 
-玻璃在 `glass_material` 与 `glass_palette` 中选一种，配色1～8项且必须为原版完整玻璃方块。框和窗棂使用不透明完整方块；`bar_material` 控制分格条/窗棂，裸木材自动设杆向木纹。`sill_material` 须为未含水顶部半砖。`recess` 位于1到深度-1，上下木窗另需多一层玻璃空间。新窗型不叠加通用 ornament，避免把玻璃刷成不透明纹样；装饰由窗型本身的线脚、齿饰和窗棂组织。
+玻璃在 `glass_material` 与 `glass_palette` 中选一种，配色 1～8 项且必须为原版完整玻璃方块。框和窗棂使用不透明完整方块。`bar_material` 控制分格条或窗棂，裸木材自动设杆向木纹。`sill_material` 的上下半砖规则与凹窗相同。`recess` 位于 1 到深度减 1，上下木窗另需多一层玻璃空间。花式窗型的装饰由线脚、齿饰和窗棂组织。
 
 ```json
 {"kind":"frame","size":[13,24,4],"material":"smooth_sandstone","accent":"cut_sandstone","form":{"profile":"classical_window","head":"triangular","dentils":true,"recess":3,"detail_material":"chiseled_sandstone","sill_material":"smooth_sandstone_slab[type=top]"}}
@@ -298,7 +298,7 @@ Agent 也可将 compile 返回的 spec.operations 合入整体主模型生成器
 | 楼梯 | profile 选 straight、quarter_turn、switchback 或 spiral。run_width、rise、rail、tread 控制跑宽、高差、挡边与踏步材质。landing 适用于转角和折返，方形螺旋的平台宽度随跑宽 |
 | 植物 | profile 选 upright、trailing 或 climbing。pot_height、crown_height、radius、density、seed 控制盆器与叶冠的体素形态。climbing 生成贴平面的叶冠，实际贴墙位置由调用方确定 |
 
-吊顶安装可设 min_clearance 检查新增构件正下方连续净空。安装和布局可设 require_routes=true，按坐标资料中的起点和目标检查放置后模型。楼梯含原版踏步与转向平台，rail 生成实块挡边。旋转支持直形楼梯方块并变换朝向，有左右手性的转角楼梯状态维持拒绝。螺旋为方形多跑组合。
+吊顶安装可设 min_clearance 检查新增构件正下方连续净空。安装和布局可设 require_routes=true，按坐标资料中的起点和目标检查放置后模型。楼梯含原版踏步与转向平台，rail 生成实块挡边。直形和转角楼梯都随构件转向。镜像同步翻转转角手性，实际目标相邻楼梯仍按完整模型核对。螺旋为方形多跑组合。
 
 装饰布局使用 ornament.layout 选择 continuous、centerpiece 或 corners。ornament.center_clear 给中心纹样留空，边框另由 border_layers 控制。已有主体方块保留。主题 theme 选 stone_hall、timber_room 或 deepslate_workshop，提供主体材质、收边材质和间距默认值，每个对象可显式覆盖。
 

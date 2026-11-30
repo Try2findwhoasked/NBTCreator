@@ -22,6 +22,259 @@ def block_recipe(width=2, material='stone', wall=False):
 
 
 class WorkingModels(unittest.TestCase):
+    def test_synthesized_bearing_fits_two_block_gap_and_replays_protection(self):
+        context = dict(mode='standalone',openings=[],start=[2.5,2,3.5],
+                       targets={'walk':[5.5,2,3.5]},require_routes=True)
+        m = self.new(context=context)
+        m.model.box((2,1,3),(7,1,3),'stone')
+        m.model.box((7,2,3),(7,4,3),'stone')
+        m.model.put((4,4,3),'spruce_slab[type=top]')
+        m.open_declared()
+        before = m.model.fingerprint()
+        self.assertEqual(m.support_audit(synthesize=dict(max_gap=1))['synthesis']['status'],'no_verified_repair')
+        report = m.support_audit(synthesize=dict(slab='dark_oak_slab',stair='dark_oak_stairs'))
+        self.assertEqual(report['counts']['disconnected'],1)
+        slab,stepped = report['synthesis']['profiles']
+        for profile in (slab,stepped):
+            one, = profile['candidates']
+            self.assertEqual([row['pos'] for row in one['patches']],[[5,4,3],[6,4,3]])
+            self.assertEqual(one['contacts'][0]['wall'],[7,4,3])
+            self.assertTrue(one['validation']['whole_routes_passed'])
+        stair = stepped['candidates'][0]
+        self.assertIn('type=top',stair['patches'][0]['after'][0])
+        self.assertIn('facing=east,half=top',stair['patches'][1]['after'][0])
+        self.assertEqual(m.model.fingerprint(),before)
+        m.context['protected_boxes']=[dict(lo=[6,4,3],hi=[6,4,3])]
+        denied = m.support_audit(synthesize={})['synthesis']
+        self.assertEqual(denied['status'],'no_verified_repair')
+        self.assertTrue(all(row['rejected']=={'PROTECTED_SPACE':1} for row in denied['profiles']))
+        del m.context['protected_boxes']
+        self.assertEqual(m.patch(stair['patches'])['model_sha256'],stair['model_sha256'])
+        self.assertEqual(m.support_audit()['counts']['disconnected'],0)
+
+    def test_synthesized_bearing_rejects_a_bridge_that_blocks_a_required_route(self):
+        m = self.new(context=dict(mode='standalone',openings=[],start=[2.5,2,5.5],
+                                  targets={'east':[9.5,2,5.5]},require_routes=True))
+        m.model.box((2,1,5),(10,1,5),'stone')
+        m.model.box((6,1,6),(6,3,6),'stone')
+        m.model.put((6,3,4),'spruce_slab[type=top]')
+        m.open_declared()
+        self.assertTrue(m.validate()['whole_model']['routes']['passed'])
+        result = m.support_audit(synthesize={})['synthesis']
+        self.assertEqual(result['status'],'no_verified_repair')
+        self.assertTrue(all(row['rejected']=={'ROUTE_FAILED':1} for row in result['profiles']))
+        self.assertEqual(m.model.get((6,3,5)),'minecraft:air')
+
+    def test_reference_audit_recovers_a_contiguous_missing_chain_and_preserves_new_work(self):
+        context=dict(mode='standalone',openings=[],start=[2.5,2,2.5],targets={'walk':[6.5,2,2.5]},require_routes=True)
+        m=self.new(context=context)
+        m.model.box((2,1,2),(7,1,2),'stone')
+        m.model.box((7,2,2),(7,3,2),'stripped_spruce_log')
+        m.model.put((7,4,2),'spruce_slab[type=bottom]')
+        m.open_declared()
+        history=m.save_draft('枝架参考')
+        reference=dict(source=history['source'],source_sha256=history['source_sha256'])
+        for p in ((7,2,2),(7,3,2)):
+            self.put(m,list(p),'minecraft:air')
+        self.put(m,[4,1,2],'minecraft:andesite')
+        edited=m.save_draft()
+        working=WorkingModel.open(self.root,edited['source'],source_sha256=edited['source_sha256'])
+        report=working.support_audit(reference=reference)
+        self.assertEqual(report['counts']['disconnected'],1)
+        candidate,=report['repair']['candidates']
+        self.assertEqual([row['pos'] for row in candidate['patches']],[[7,2,2],[7,3,2]])
+        self.assertEqual(candidate['validation']['reattached_fine_blocks'],1)
+        self.assertEqual(working.model.get((7,2,2)),'minecraft:air')
+        with self.assertRaisesRegex(ModelConflict,'STALE_SOURCE'):
+            working.support_audit(reference=dict(reference,source_sha256='0'*64))
+        applied=working.patch(candidate['patches'])
+        self.assertEqual(applied['model_sha256'],candidate['model_sha256'])
+        self.assertEqual(working.model.get((4,1,2)),'minecraft:andesite')
+        self.assertEqual(working.support_audit()['counts']['attached'],1)
+
+        protected=self.new(context=dict(context,protected_boxes=[dict(lo=[7,2,2],hi=[7,2,2])]))
+        protected.model.blocks=dict(read_master(edited['source'])[0].blocks)
+        protected.open_declared()
+        denied=protected.support_audit(reference=reference)['repair']
+        self.assertEqual(denied['status'],'no_verified_repair')
+        self.assertEqual(denied['rejected'],{'PROTECTED_SPACE':1})
+
+
+    def test_route_repair_proposes_anchored_tiles_without_crossing_protection(self):
+        from nbt_building.detail_bearing import FULL, _geometry
+        from nbt_building.support_audit import _component, footing
+
+        m = self.new(context=dict(mode='standalone',openings=[],start=[2.5,1,2.5],
+                                  targets={'entry':[2.5,1,3.5]},require_routes=True))
+        m.model.box((2,0,2),(8,0,4),'stone')
+        m.model.box((4,1,2),(4,2,4),'stone')
+        m.open_declared()
+        target, bounds = [6.5,1,2.5], dict(lo=[2,0,1],hi=[8,0,1])
+        source = m.model.fingerprint()
+        proposal = m.route_repair(bounds,target)
+        self.assertEqual(proposal['status'],'candidates_ready')
+        pick = min(proposal['candidates'],key=lambda row:row['added_tiles'])
+        self.assertEqual(m.model.fingerprint(),source)
+        self.assertEqual({tuple(row['pos']) for row in pick['patches']},{(x,0,1) for x in (3,4,5)})
+        capped = m.route_repair(bounds,target,max_tiles=1)
+        self.assertEqual(capped['status'],'no_verified_repair')
+        self.assertEqual(set(capped['rejected']),{'TILE_BUDGET'})
+        m.context['protected_boxes']=[dict(lo=[4,0,1],hi=[4,0,1])]
+        denied = m.route_repair(bounds,target)
+        self.assertEqual(denied['status'],'no_verified_repair')
+        del m.context['protected_boxes']
+        self.assertEqual(m.patch(pick['patches'])['model_sha256'],pick['model_sha256'])
+        roots = footing(m.model,m.context['start'],None)
+        grounded, _ = _component(m.model,roots,set())
+        self.assertTrue(all(tuple(row['pos']) in grounded and _geometry(m.model.get(tuple(row['pos'])))==FULL
+                            for row in pick['patches']))
+        ready = m.route_repair(bounds,target)
+        self.assertEqual(ready['status'],'already_reachable')
+        self.assertFalse(ready['candidates'])
+
+    def test_fixture_support_keeps_native_mounts_separate_from_their_grounded_carriers(self):
+        from nbt_building.fixture_support import lantern_mount
+
+        start = [2.5, 2, 3.5]
+        m = self.new(context=dict(mode='standalone', openings=[], start=start, targets={'entry':[2.5,2,2.5]}))
+        m.model.box((2,1,2),(6,1,5),'stone')
+        m.model.box((6,2,3),(6,6,3),'stone')
+        m.model.box((4,6,3),(5,6,3),'stone')
+        self.put(m,[4,5,3],'chain[axis=y]')
+        self.put(m,[4,4,3],'chain[axis=y]')
+        self.put(m,[4,3,3],'lantern[hanging=true]')
+        self.put(m,[5,2,4],'lectern')
+        self.put(m,[3,2,3],'spruce_trapdoor[facing=south,open=true]')
+        self.put(m,[3,2,4],'light_gray_stained_glass_pane[east=false,north=false,south=false,west=false,waterlogged=false]')
+        self.put(m,[11,2,4],'oak_fence')
+        self.put(m,[11,3,4],'lantern[hanging=false]')
+        self.assertFalse(lantern_mount('lantern[hanging=true]', 'oak_leaves'))
+        self.assertTrue(lantern_mount('lantern[hanging=true]', 'chain[axis=y]'))
+        self.assertFalse(lantern_mount('lantern[hanging=true]', 'chain[axis=x]'))
+        intact = m.support_audit()['fixtures']
+        self.assertEqual(intact['counts'],dict(attached=6,disconnected=0,unverified=1))
+
+        m.open_declared()
+        saved = m.save_draft('悬灯承托参考')
+        reference = {key:saved[key] for key in ('source','source_sha256')}
+        self.put(m,[4,5,3],'air')
+        old = m.model.fingerprint()
+        report = m.support_audit(reference=reference)
+        self.assertEqual(report['fixtures']['counts'],dict(attached=3,disconnected=2,unverified=1))
+        lamp, = [row for row in report['fixtures']['findings'] if row['position']==[4,3,3]]
+        self.assertEqual(lamp['required_carrier'],[4,4,3])
+        self.assertEqual(lamp['reason'],'carrier_not_grounded')
+        picks = report['fixture_repair']
+        repair, = picks['candidates']
+        self.assertEqual([row['pos'] for row in repair['patches']],[[4,5,3]])
+        self.assertEqual(repair['reattached_positions'],[[4,3,3],[4,4,3]])
+        self.assertEqual(m.model.fingerprint(),old)
+        protected = self.new(context=dict(m.context,protected_boxes=[dict(lo=[4,5,3],hi=[4,5,3])]))
+        protected.model.blocks = dict(m.model.blocks)
+        protected.open_declared()
+        blocked = protected.support_audit(reference=reference)['fixture_repair']
+        self.assertEqual(blocked['rejected'],{'PROTECTED_SPACE':1})
+        self.assertEqual(m.patch(repair['patches'])['model_sha256'],repair['model_sha256'])
+        self.assertEqual(m.support_audit()['fixtures'],intact)
+
+
+
+
+    def test_explicit_fence_support_uses_real_footing_and_preserves_legacy_fixture_counts(self):
+        m = self.new(context=dict(mode='standalone',openings=[],start=[2.5,2,3.5],targets={}))
+        m.model.box((2,1,2),(6,1,5),'stone')
+        explicit = 'oak_fence[north=false,east=false,south=false,west=false,waterlogged=false]'
+        self.put(m,[3,2,3],explicit)
+        self.put(m,[11,2,5],explicit)
+        self.put(m,[11,2,3],'oak_fence')
+        fixtures = m.support_audit()['fixtures']
+        self.assertEqual(fixtures['by_kind']['fence'],dict(attached=1,disconnected=1))
+        self.assertEqual(fixtures['findings'][0]['position'],[11,2,5])
+        self.assertEqual(fixtures['findings'][0]['reason'],'no_verified_contact')
+
+    def test_fixture_validation_gates_new_floating_shapes_without_reclassifying_old_damage(self):
+        from nbt_assembly import Volume
+        from nbt_building.fixture_support import FixtureSupportBaseline
+
+        base = Volume((12,7,10))
+        base.box((0,0,0),(11,0,9),'stone')
+        base.put((5,4,4),'lantern[hanging=true]')
+        baseline = FixtureSupportBaseline(base,[2.5,1,2.5])
+        staged = Volume(base.size)
+        staged.blocks = dict(base.blocks)
+        new = (8,4,4)
+        staged.put(new,'lantern[hanging=true]')
+        _, failure = baseline.audit(staged,{new:'finisher'})
+        self.assertEqual([row['position'] for row in failure['findings']],[list(new)])
+        self.assertEqual(failure['findings'][0]['reason'],'new_fixture_disconnected')
+        _, hidden = baseline.audit(staged,{new:'finisher'},visible=lambda pos: False)
+        self.assertEqual(hidden['findings'],[])
+        self.assertTrue(hidden['outside_read_scope'])
+
+    def test_managed_relocation_cannot_strand_a_lantern_through_remote_bearer(self):
+        m = self.new(context=dict(mode='standalone', openings=[], start=[2.5,1,2.5]))
+        m.model.box((2,0,2),(8,0,7),'stone')
+        m.install('pier',block_recipe(1),[4,1,5])
+        m.model.box((4,3,5),(6,3,5),'stone')
+        self.put(m,[6,2,5],'lantern[hanging=true]')
+        before = m.inspect()
+        position = dict(position=[8,1,5])
+        preflight = m.preflight_update('pier',transform=position)
+        self.assertFalse(preflight['applicable'])
+        self.assertEqual(preflight['problems'][0]['code'],'FIXTURE_SUPPORT_LOST')
+        with self.assertRaisesRegex(ModelConflict,'FIXTURE_SUPPORT_LOST'):
+            m.update('pier',transform=position)
+        self.assertEqual(m.inspect(),before)
+
+    def test_fixture_faces_distinguish_contact_from_the_wrong_half_and_missing_pane_arm(self):
+        m = self.new(context=dict(mode='standalone',openings=[],start=[2.5,2,4.5]))
+        m.model.box((2,1,4),(8,1,9),'stone')
+        m.model.box((2,2,8),(2,3,8),'stone')
+        self.put(m,[5,2,5],'spruce_stairs[facing=north,half=bottom]')
+        self.put(m,[5,3,5],'spruce_trapdoor[facing=south,open=true]')
+        pane = 'glass_pane[east=true,north=false,south=false,waterlogged=false,west=true]'
+        self.put(m,[3,3,8],pane)
+        self.put(m,[4,3,8],pane.replace('east=true','east=false'))
+        report = m.support_audit()['fixtures']
+        self.assertEqual(report['counts'],dict(attached=3,disconnected=0,unverified=0))
+
+        self.put(m,[5,3,5],'spruce_trapdoor[facing=north,open=true]')
+        self.put(m,[3,3,8],pane.replace('east=true','east=false'))
+        report = m.support_audit()['fixtures']
+        self.assertEqual(report['counts'],dict(attached=1,disconnected=2,unverified=0))
+        self.assertEqual({tuple(row['position']) for row in report['findings']},{(4,3,8),(5,3,5)})
+
+    def test_support_audit_traces_to_the_declared_footing_and_groups_detached_details(self):
+        m = self.new(context=dict(mode='standalone',openings=[],start=[2.5,2.5,2.5]))
+        m.model.put((2,2,2),'spruce_slab[type=bottom]')
+        m.model.put((3,2,2),'spruce_slab[type=bottom]')
+        # The left unit meets the footing assembly; the top slab beside it
+        # occupies the opposite half and lacks the contact.
+        m.model.put((4,2,2),'spruce_slab[type=top]')
+        m.model.put((10,7,5),'stone')
+        m.model.put((11,7,5),'stone_brick_slab[type=bottom]')
+        m.model.put((12,7,5),'stone_brick_slab[type=bottom]')
+        # Fence geometry may reach a top slab from below its block boundary.
+        m.model.put((15,6,5),'oak_fence')
+        m.model.put((15,7,5),'stone_brick_slab[type=top]')
+        sha = m.model.fingerprint()
+        report = m.support_audit(limit=2)
+        self.assertEqual(report['anchor_sample'],[[2,2,2]])
+        self.assertEqual(report['counts'],dict(attached=2,disconnected=3,unverified=1))
+        self.assertEqual(report['component_count'],3)
+        self.assertTrue(report['truncated'])
+        self.assertEqual(report['findings'][0]['bounds'],[[10,7,5],[12,7,5]])
+        self.assertEqual(report['findings'][0]['component_blocks'],3)
+        self.assertEqual(m.support_audit()['findings'][-1]['unknown_neighbours'],[[15,6,5]])
+        self.assertEqual(m.model.fingerprint(),sha)
+        explicit = m.support_audit(anchors=[dict(lo=[10,7,5],hi=[10,7,5])])
+        self.assertEqual(explicit['basis'],'explicit_footing_boxes')
+        self.assertEqual(explicit['counts']['attached'],2)
+        with self.assertRaisesRegex(ValueError,'must contain'):
+            m.support_audit(anchors=[dict(lo=[0,5,0],hi=[0,5,0])])
+        m.context['start'] = [2.5,3,2.5]
+        self.assertEqual(m.support_audit()['status'],'footing_not_bound')
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -80,6 +333,76 @@ class WorkingModels(unittest.TestCase):
         with self.assertRaises(ModelConflict):
             m.update('panel', transform=dict(position=[60, 1, 4]))
         self.assertEqual(model_hash(m.model, m.walls), before)
+
+    def test_managed_placement_catches_host_pane_arm_changes_atomically(self):
+        m = self.new()
+        pane = 'glass_pane[east=false,north=false,south=false,waterlogged=false,west=false]'
+        self.put(m, [9, 3, 4], pane)
+        before = m.inspect()
+        with self.assertRaisesRegex(ModelConflict, 'PANE_UPDATE_DRIFT') as raised:
+            m.install('jamb', block_recipe(1), [10, 3, 4])
+        finding, = raised.exception.conflicts
+        self.assertEqual(finding['position'], [9, 3, 4])
+        self.assertEqual(finding['neighbour'], [10, 3, 4])
+        self.assertIn('east=true', finding['suggested_state'])
+        self.assertEqual(m.inspect(), before)
+
+        m.install('jamb', block_recipe(1), [11, 3, 4])
+        before = m.inspect()
+        transform = dict(position=[10, 3, 4])
+        preflight = m.preflight_update('jamb', transform=transform)
+        self.assertFalse(preflight['applicable'])
+        self.assertEqual(preflight['problems'][0]['code'], 'PANE_UPDATE_DRIFT')
+        with self.assertRaisesRegex(ModelConflict, 'PANE_UPDATE_DRIFT'):
+            m.update('jamb', transform=transform)
+        self.assertEqual(m.inspect(), before)
+
+        self.put(m, [9, 3, 4], pane.replace('east=false', 'east=true'))
+        self.assertTrue(m.preflight_update('jamb', transform=transform)['applicable'])
+        m.update('jamb', transform=transform)
+        with self.assertRaisesRegex(ModelConflict, 'PANE_UPDATE_DRIFT'):
+            m.remove('jamb')
+        self.assertEqual(m.model.get((10, 3, 4)), 'minecraft:stone')
+
+    def test_managed_placement_rechecks_existing_fence_arms_before_writing(self):
+        m = self.new()
+        fence = 'oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]'
+        self.put(m,[9,3,4],fence)
+        before = m.inspect()
+        with self.assertRaisesRegex(ModelConflict,'FENCE_UPDATE_DRIFT') as error:
+            m.install('post',block_recipe(1),[10,3,4])
+        finding, = error.exception.conflicts
+        self.assertEqual(finding['position'],[9,3,4])
+        self.assertEqual(finding['neighbour'],[10,3,4])
+        self.assertIn('east=true',finding['suggested_state'])
+        self.assertEqual(m.inspect(),before)
+        self.put(m,[9,3,4],fence.replace('east=false','east=true'))
+        installed = m.install('post',block_recipe(1),[10,3,4])
+        self.assertEqual(installed['placement_neighbours']['fences']['checked_sides'],1)
+
+    def test_managed_placement_cannot_leave_a_stone_wall_with_stale_arms(self):
+        m = self.new()
+        wall = 'stone_brick_wall[east=none,north=none,south=none,up=true,west=none]'
+        self.put(m,[9,3,4],wall)
+        before = m.inspect()
+        with self.assertRaisesRegex(ModelConflict,'WALL_UPDATE_DRIFT') as error:
+            m.install('post',block_recipe(1),[10,3,4])
+        finding, = error.exception.conflicts
+        self.assertEqual(finding['position'],[9,3,4])
+        self.assertEqual(finding['resolved'],{'east':'low'})
+        self.assertEqual(m.inspect(),before)
+        self.put(m,[9,3,4],wall.replace('east=none','east=low'))
+        installed = m.install('post',block_recipe(1),[10,3,4])
+        self.assertEqual(installed['placement_neighbours']['walls']['checked_walls'],1)
+
+    def test_managed_stair_placement_checks_its_existing_neighbours(self):
+        m = self.new()
+        stair = 'stone_brick_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]'
+        self.put(m, [4, 3, 4], stair)
+        before = m.inspect()
+        with self.assertRaisesRegex(ModelConflict, 'STAIR_UPDATE_DRIFT'):
+            m.install('turn', block_recipe(1, stair.replace('east', 'north')), [5, 3, 4])
+        self.assertEqual(m.inspect(), before)
 
     def test_update_preflight_reports_height_and_binds_the_exact_selection(self):
         m = self.new()
@@ -527,17 +850,25 @@ class WorkingModels(unittest.TestCase):
     def test_actual_node_and_frozen_workspace_entry_share_the_model_contract(self):
         from nbt_exposure import apply
         request=self.root/'request.json'
+        footing=dict(method='support_audit',anchors=[dict(lo=[4,1,4],hi=[4,1,4])])
+        cap=dict(method='patch',changes=[dict(pos=[5,3,4],before=['minecraft:air',False],
+                                              after=['minecraft:spruce_slab[type=bottom]',False])])
         request.write_text(json.dumps(dict(size=[12,8,12],kind='component',actions=[dict(method='install',identifier='panel',
-            recipe=block_recipe(),position=[4,1,4])],save_draft=dict(name_zh='完整入口'))),encoding='utf8')
+            recipe=block_recipe(),position=[4,1,4]),cap,footing],save_draft=dict(name_zh='完整入口'))),encoding='utf8')
         run=subprocess.run(['node',str(ROOT/'scripts/cli.mjs'),'--workspace',str(self.root),'model','--request',str(request)],capture_output=True,text=True,encoding='utf8')
         self.assertEqual(run.returncode,0,run.stdout+run.stderr)
-        first=json.loads(run.stdout)['result']['saved']
+        first_result=json.loads(run.stdout)['result']
+        first=first_result['saved']
+        self.assertEqual(first_result['actions'][-1]['counts']['attached'],1)
         apply(self.root,dict(schema_version=1,enabled_groups=['core','modelling'],custom_knowledge=[]))
         facade=self.root/'.agents/skills/nbtcreator-workspace/nbt.py'
-        request.write_text(json.dumps(dict(source=first['source'],source_sha256=file_hash(first['source']),actions=[dict(method='update',identifier='panel',recipe=block_recipe(1))],save_draft={})),encoding='utf8')
+        request.write_text(json.dumps(dict(source=first['source'],source_sha256=file_hash(first['source']),actions=[dict(method='update',identifier='panel',recipe=block_recipe(1)),footing],save_draft={})),encoding='utf8')
         run=subprocess.run([sys.executable,'-B',str(facade),'model','--request',str(request)],cwd=self.root,capture_output=True,text=True,encoding='utf8')
         self.assertEqual(run.returncode,0,run.stdout+run.stderr)
-        second=json.loads(run.stdout)['result']['saved']
+        second_result=json.loads(run.stdout)['result']
+        second=second_result['saved']
+        self.assertEqual(second_result['actions'][-1]['counts']['disconnected'],1)
+        self.assertEqual(second_result['actions'][-1]['findings'][0]['positions'][0]['pos'],[5,3,4])
         self.assertNotEqual(first['revision'],second['revision'])
         self.assertIn('working-model.md', (facade.parent/'knowledge.md').read_text(encoding='utf8'))
 

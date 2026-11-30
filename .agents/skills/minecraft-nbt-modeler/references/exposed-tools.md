@@ -31,7 +31,8 @@
 | array_region | 环形 / 沿路径阵列 | lo/hi为源；source_anchor默认lo。path按折线弧长布置；radial用centre/radius/count/start_angle/sweep_angle。cardinal朝向取最近90°，不支持任意角度状态旋转；位置量化碰撞和预算均预检。 |
 | auto_stairs | 半格楼梯 / 坡道 / 平台 | start/end是玩家脚位，end.y必须高于start.y。straight须沿X或Z轴，水平路程L至少2*(end.y-start.y)+2*width+1，给两端平平台留白；放不下时改为明确box阶梯或另设计折返。不能自动清头顶或补支撑；须实际预览通行。 |
 | terrain_road | 地形道路 / 避障 / 有限填挖 | A*按真实地表绕开非地形障碍；端点Y为真实地表格。高度差最多1，自动楼梯并逐段通行检查；仅允许列出的地形材质填挖。桥段需显式max_bridge_span，不认证承重。 |
-| auto_roof | 屋顶 / 屋脊 / 屋檐 | ridge_axis 仅控制 gable 和 gambrel 的屋脊。hip、dome、curved_hip 按足迹生成。curved_hip 使用 curve_power、eave_lift、corner_lift 调整曲面、起翘与翼角。用 architect part-preflight 的 underside_xz 按世界坐标查屋底，梁柱支承和密闭另验。 |
+| auto_roof | 屋顶 / 屋脊 / 屋檐 | ridge_axis 控制 gable 和 gambrel 的屋脊。gable 使用 finish=half_steps 时，按实际半砖和楼梯拟合半格坡面，可用 verge_materials 为两端收边单独选材。厚度至少为 2 时可用 lining_materials 生成与外坡同剖面的木衬。curved_hip 用 curve_power、eave_lift、corner_lift 调整曲面与起翘。梁柱支承和密闭另验。 |
+| pendant_lights | 吊灯 / 链条 / 横梁挂点 | 从已有方块的完整下接面挂竖直链条和灯笼。按实际占用保留灯下净空。 |
 
 GUI的“建模工具”支持同样的有序operations。每步 enabled 为可选布尔开关，省略等于 true；false 保留在设置/计划中，但编译与执行跳过，不写任何方块。名称由 label 保存，数组顺序决定执行顺序。Agent使用control plan/preview或原refine流程调用，旧的专用API保持兼容。计划、预览、应用、导出和精修确认是不同阶段；能力清单不授予任何批准。
 
@@ -140,6 +141,11 @@ GUI的“建模工具”支持同样的有序operations。每步 enabled 为可�
 | 任务 | 起点 | 契约或示例 | 输入 | 产物与接续 |
 | --- | --- | --- | --- | --- |
 | 登记、拟合与回投影 | 多步流程 `reference register\|fit\|verify-fit\|cameras\|verify-cameras\|compare\|verify\|review-prepare\|review-record\|review-verify` |  | 提供同尺度三视图、像素原点、轴方向、带依据的锚点及显式轮廓掩模。 | 输出绑定哈希的 loft 截面、轮廓指标和叠图；不替代看图、真实确认或游戏验证。 |
+| 对齐同机位的细节程度 | 命令 `reference detail-compare --request <JSON>` | [请求与用例](orthographic-reference.md) | 提供配准锚点和概念图，或同机位的参考渲染，再提供候选的 render --detail-buffers 清单及区域范围。两份真实渲染可用世界坐标自动裁框。 | 按部位和尺度判断细节偏多偏少、尺度分布和证据覆盖，并附构件边缘定位与对比图。 |
+| 跨机位筛选形体与外观候选 | 命令 `reference detail-cohort --request <JSON>` | [请求与用例](orthographic-reference.md) | 绑定参考、改前和一至两个候选渲染，为两至三个机位指定区域、量测指标和频带。 | 分机位复核共同样本、退步和改善，保留有证据且未在任何指定项退步的候选及成对监理报告。 |
+| 在共同首表面比较纹理和色差 | 命令 `reference compare-materials --request <JSON>` | [请求与用例](orthographic-reference.md) | 提供同机位的参考和一至三个候选渲染清单及自动裁框世界范围。objective 可用 placement、color 或 joint，分别检查纹理、色差或两项。 | 核对全模型占用和已知薄件轮廓，在共同样本上比较卷积频带或色差。回执包含掩模和逐块量测。 |
+| 规划并执行细节补拍 | 命令 `reference followup-cameras --request <JSON>` | [请求与用例](orthographic-reference.md) | 按可达锚点补拍局部占用，或绑定诊断回执及 SHA256。候选组用 cohort_diagnostic 指定候选、机位、区域和频带，或用 criteria 联合补拍多个已登记频带。给新 output 执行补拍。 | 返回补拍机位或缺证原因。候选组默认按几何预筛排序，实图达标后停止。执行时保存实际渲染、共同样本和可供监理复算的成对诊断。 |
+| 从参考稿提取接面面带 | 命令 `reference seam-template --request <JSON>` | [请求与用例](authoring-workflow.md) | 提供哈希绑定的正常接合参考稿、粗接面区域，可声明分辨率、平移与缺口阈值。 | 读取已知形状的实际接面并保留留空，输出可签发的 contact_seam 与来源哈希。 |
 
 ### 大型组装
 

@@ -5,6 +5,22 @@ const context={size:[48,16,48],lo:[10,3,10],hi:[12,6,12],allow_overwrite:true,se
 test('exact selection validation keeps complete wall-aware RLE and rejects overlaps or partial data',()=>{
  assert.deepEqual(cleanSelectionContext(context),context);assert.throws(()=>cleanSelectionContext({...context,selection:{...context.selection,runs:[...context.selection.runs,[1,0,0,1,0,0]],solid_blocks:4}}),/重复/);assert.throws(()=>cleanSelectionContext({...context,selection:{...context.selection,solid_blocks:4}}),/计数/);assert.throws(()=>cleanSelectionContext({...context,selection:{...context.selection,air_omitted:false}}),/摘要/)
 })
+test('irregular selection rejects leaked cells and stores global bounds for local application',async()=>{
+ const shape={include:[{lo:[0,0,0],hi:[2,3,2]}],exclude:[{lo:[1,0,0],hi:[1,0,0]}]}
+ assert.throws(()=>cleanSelectionContext({...context,selection:{...context.selection,shape}}),/形状之外/)
+ const filtered=cleanSelectionContext({...context,selection:{...context.selection,shape,runs:[[0,0,0,1,0,0],[2,0,0,1,0,0]],solid_blocks:2}})
+ const result=validateSelectionResult({coordinate_space:'local',summary:'换材',operations:[]},filtered)
+ assert.deepEqual(result.settings_patch.selection.exclude,[{lo:[11,3,10],hi:[11,3,10]}])
+ const {changeEditSelection,editSelectionTriangles,inShape}=await import('../../.agents/skills/minecraft-nbt-modeler/assets/viewer/src/edit-selection-shape.mjs')
+ const base={lo:[0,0,0],hi:[2,0,2]}
+ const clipped=changeEditSelection(base,{lo:[1,0,1],hi:[2,0,2]},'subtract')
+ assert.equal(inShape(clipped.shape,[2,0,2]),false)
+ assert.equal(inShape(clipped.shape,[2,0,0]),true)
+ assert.equal(editSelectionTriangles(clipped).length,396)
+ const restored=changeEditSelection(clipped,{lo:[1,0,1],hi:[1,0,1]},'add')
+ assert.equal(inShape(restored.shape,[1,0,1]),true)
+ assert.equal(inShape(restored.shape,[2,0,2]),false)
+})
 test('tool proposals preserve all kinds but cannot set execution or permission fields',()=>{
  const proposal={coordinate_space:'local',summary:'替换后在选区内复制',operations:[{kind:'replace',label:'局部换材',lo:[0,0,0],hi:[2,0,2],from_states:['stone_bricks'],state:'andesite'},{kind:'copy_region',label:'复制',lo:[0,0,0],hi:[0,0,0],offset:[1,0,0]}]},data=validateSelectionResult(proposal,context);assert.equal(data.settings_patch.baseline_geometry_sha256,context.selection.geometry_sha256);assert.deepEqual(data.settings_patch.operations,proposal.operations)
  for(const field of ['overwrite','write_group','write_bounds','max_writes','script'])assert.throws(()=>validateSelectionResult({...proposal,operations:[{...proposal.operations[0],[field]:true}]},context))

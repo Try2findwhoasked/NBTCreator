@@ -284,6 +284,17 @@ class ReferenceViews(unittest.TestCase):
   camera=json.loads((Path(result['bundle']).parent/result['views']['front']['file']).read_text(encoding='utf8'))[0]
   self.assertEqual(camera['lighting_options'],lighting)
   self.assertTrue(verify_cameras(self.root,result['bundle'],result['bundle_sha256'])['valid'])
+ def test_registered_cameras_bind_local_light_spill_without_sunlight_override(self):
+  request=self.projection_request()
+  plan=dict(source=request['source'],source_sha256=request['source_sha256'],reference=request['reference'],
+            reference_sha256=request['reference_sha256'],output='nbt_models/_workspaces/reference-cameras/local-light')
+  result=prepare_cameras(self.root,dict(plan,lighting_options=dict(emissive_scale=.35)))
+  camera=json.loads((Path(result['bundle']).parent/result['views']['front']['file']).read_text(encoding='utf8'))[0]
+  self.assertEqual(camera['lighting_options'],dict(emissive_scale=.35))
+  self.assertTrue(verify_cameras(self.root,result['bundle'],result['bundle_sha256'])['valid'])
+  with self.assertRaisesRegex(ValueError,'灯具溢光'):
+   prepare_cameras(self.root,dict(plan,lighting_options=dict(emissive_scale=2.1),
+                 output='nbt_models/_workspaces/reference-cameras/invalid-local-light'))
  def test_render_publication_rejects_stale_registered_camera_inputs(self):
   from nbt_task import inspect_source,publish_render_manifest
   request=self.projection_request()

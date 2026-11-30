@@ -20,6 +20,7 @@ import {initCommandCenter} from './command-center.js'
 import {toolPanels as commandPanels} from './command-contract.mjs'
 import {createSettingsHistory} from './settings-history.mjs'
 import {createEditSessionController} from './edit-session.js'
+import {changeEditSelection} from './edit-selection-shape.mjs'
 import {initToolEffects} from './library/tool-effects.js'
 import {initRoomScore} from './room-score.js'
 import {initBuildingQuality} from './building-quality.js'
@@ -597,7 +598,7 @@ async function openModelJob(source) {
   return job.result
 }
 async function loadModelCore(preserve = false) {
-  state.selectionEditPicking=null;state.walkPicking=false;state.aiPlacing=null;state.assetPicking=null;state.lastAIGroup=null
+  state.selectionEditPicking=null;state.aiEditSelection=null;state.walkPicking=false;state.aiPlacing=null;state.assetPicking=null;state.lastAIGroup=null
   stashDraft();imageMode();busy(true)
   try {
     status('正在打开建筑及门口、通路等保护设置…')
@@ -912,15 +913,28 @@ function renderMaterials(){
 }
 $('materials-search').addEventListener('input',renderMaterials)
 $('edit-structure-region').addEventListener('click',()=>{selectTool(4);$('whole-region').checked=false;$('lo-x').focus()})
+function currentEditSelection(){
+  const range=state.aiEditSelection
+  if(!range||$('whole-region').checked)return null
+  const matches=['x','y','z'].every((axis,i)=>range.lo[i]===Number($('lo-'+axis).value)&&range.hi[i]===Number($('hi-'+axis).value))
+  return matches?range:null
+}
 function syncSelectionRange(){
   const viewer=$('viewer').contentWindow?.nbtModeler
   if(viewer?.status!=='ready'||!state.info)return
   if(state.versionComparing||state.transforming){viewer.setSelectionRange(null);return}
   const lo=$('whole-region').checked?[0,0,0]:['lo-x','lo-y','lo-z'].map(id=>Number($(id).value))
   const hi=$('whole-region').checked?state.info.size.map(v=>v-1):['hi-x','hi-y','hi-z'].map(id=>Number($(id).value))
-  viewer.setSelectionRange($('show-selection').checked?{lo,hi}:null);protectionView?.sync()
+  viewer.setSelectionRange($('show-selection').checked?(currentEditSelection()??{lo,hi}):null);protectionView?.sync()
 }
 $('show-selection').addEventListener('change',syncSelectionRange)
+for(const id of ['whole-region','lo-x','lo-y','lo-z','hi-x','hi-y','hi-z']){
+  $(id).addEventListener('input',()=>{
+    state.aiEditSelection=null
+    apiAssistant?.sync()
+    syncSelectionRange()
+  })
+}
 function syncPicking(){
   if(state.assetPicking||state.aiPlacing||state.picking||state.coordinatePicking||state.transforming)state.selectionEditPicking=null
   if(state.assetPicking||state.aiPlacing||state.picking||state.coordinatePicking||state.transforming)state.walkPicking=false
@@ -932,7 +946,7 @@ function syncPicking(){
   window.dispatchEvent(new Event('creator-editor-state'))
 }
 function cancelPicking(){
- const target=state.coordinatePicking?'pick-coordinate':state.picking?'pick-material':state.selectionEditPicking?'ai-edit-pick':'viewport-assets'
+ const target=state.coordinatePicking?'pick-coordinate':state.picking?'pick-material':state.selectionEditPicking?({add:'ai-edit-add',subtract:'ai-edit-subtract',replace:'ai-edit-pick'}[state.selectionEditPicking.mode]):'viewport-assets'
  if(!state.selectionEditPicking&&!state.walkPicking&&!state.assetPicking&&!state.aiPlacing&&!state.picking&&!state.coordinatePicking)return
  state.selectionEditPicking=null;state.walkPicking=false;state.assetPicking=null;state.aiPlacing=null;state.picking=false;state.coordinatePicking=false;syncPicking();walkView?.sync();$('view-hint').textContent='已退出选点，恢复视角操作。';const control=$(target),focusTarget=target==='pick-material'&&!control?.getClientRects().length?$('viewport-assets'):control;if(focusTarget&&!focusTarget.disabled&&focusTarget.getClientRects().length&&!focusTarget.closest('[inert]'))focusTarget.focus();else $('studio-inspector-toggle')?.focus()
 }
@@ -963,8 +977,20 @@ window.addEventListener('message',event=>{
     pick.points.push(picked.position)
     if(pick.points.length===1){$('view-hint').textContent='已选第一个角点 '+picked.position.join(', ')+'；再选一个已有方块作为另一个角点。';return}
     const lo=[0,1,2].map(i=>Math.min(pick.points[0][i],pick.points[1][i])),hi=[0,1,2].map(i=>Math.max(pick.points[0][i],pick.points[1][i]));state.selectionEditPicking=null;syncPicking()
-    if(lo.reduce((v,n,i)=>v*(hi[i]-n+1),1)>65536){status('选区超过65536格，请重新选择更小范围。','warn');return}
-    $('whole-region').checked=false;['x','y','z'].forEach((axis,i)=>{setValue('lo-'+axis,lo[i]);setValue('hi-'+axis,hi[i])});state.bundle='';updateCount();recordSettings('AI编辑选区');schedulePreview();syncSelectionRange();$('view-hint').textContent='编辑范围 '+lo.join(', ')+' → '+hi.join(', ')+'；可调整XYZ后描述修改要求。';return
+    try{
+      const current=gather()
+      const range=changeEditSelection(currentEditSelection()??(current.whole_region?null:{lo:current.lo,hi:current.hi}),{lo,hi},pick.mode)
+      $('whole-region').checked=false
+      for(const [i,axis] of ['x','y','z'].entries()){
+        setValue('lo-'+axis,range.lo[i]);setValue('hi-'+axis,range.hi[i])
+      }
+      state.aiEditSelection=range.shape?range:null
+      if(range.shape)$('show-selection').checked=true
+      state.bundle='';updateCount();recordSettings('AI编辑选区');schedulePreview();syncSelectionRange();editSession?.schedule()
+      $('view-hint').textContent=range.shape?'已更新高亮的可写选区，可继续加入或扣除。':'编辑范围 '+lo.join(', ')+' → '+hi.join(', ')+'；可继续加入或扣除范围。'
+      apiAssistant?.sync()
+    }catch(error){status(error.message,'warn')}
+    return
   }
   if(state.walkPicking&&walkView?.consumePick(picked))return
   if(componentEditor?.consumePick(picked))return
@@ -1062,19 +1088,20 @@ const aiPromptArchiveId=crypto.randomUUID().replaceAll('-','')
 apiAssistant=initApiAssistant({
  selectionContext:async allow_overwrite=>{
   if(state.selectionEditPicking)throw Error('请先完成两点选区或按Esc取消，再生成');if(!state.info||gather().whole_region)throw Error('请先选择局部编辑范围');const source=state.info.source,settings=JSON.stringify(gather())
+  const shape=currentEditSelection()?.shape
   if(!state.preview||state.previewSettings!==settings)await updatePreview(true)
   if(source!==state.info?.source||JSON.stringify(gather())!==settings||state.previewSettings!==settings)throw Error('参数或选区已变化，请重新生成')
   await showComparison('after');const s=gather(),geometry_sha256=state.preview.geometry_sha256
-  const selection=await api('selection-edit/context',{snapshot_key:state.preview.model_key,request:{source,source_sha256:state.info.source_sha256,geometry_sha256,lo:s.lo,hi:s.hi}})
-  if(source!==state.info?.source||JSON.stringify(gather())!==settings)throw Error('读取期间选区已变化，请重新生成')
+  const selection=await api('selection-edit/context',{snapshot_key:state.preview.model_key,request:{source,source_sha256:state.info.source_sha256,geometry_sha256,lo:s.lo,hi:s.hi,...(shape?{selection:shape}:{})}})
+  if(source!==state.info?.source||JSON.stringify(gather())!==settings||shape!==currentEditSelection()?.shape)throw Error('读取期间选区已变化，请重新生成')
   return {size:state.info.size,lo:s.lo,hi:s.hi,allow_overwrite,selection}
  },
- pickEditRegion:async()=>{if(!state.info||state.busy||state.previewBusy||state.commitBusy)throw Error('请先打开建筑并等待当前任务完成');if(state.mode!=='3d')await runJob('snapshot');state.walkPicking=false;state.assetPicking=null;state.aiPlacing=null;state.picking=false;state.coordinatePicking=false;state.selectionEditPicking={source:state.info.source,geometry:$('viewer').contentWindow.nbtModeler.metadata().geometry_sha256,points:[]};syncPicking();$('view-hint').textContent='依次点击两个已有方块，取包围盒作为编辑范围；Esc取消，左键拖动仍可转向。'},
+ pickEditRegion:async(mode='replace')=>{if(!state.info||state.busy||state.previewBusy||state.commitBusy)throw Error('请先打开建筑并等待当前任务完成');if(mode!=='replace'&&gather().whole_region)throw Error('请先框选或填写基础范围');if(state.mode!=='3d')await runJob('snapshot');state.walkPicking=false;state.assetPicking=null;state.aiPlacing=null;state.picking=false;state.coordinatePicking=false;state.selectionEditPicking={source:state.info.source,geometry:$('viewer').contentWindow.nbtModeler.metadata().geometry_sha256,points:[],mode};syncPicking();$('view-hint').textContent='点击两个已有方块'+({replace:'框选',add:'加入范围',subtract:'扣除范围'}[mode])+'，按 Esc 取消。'},
  cancelEditPick:()=>{state.selectionEditPicking=null;syncPicking()},
  archivePrompt:async(text,token)=>{const bound=JSON.parse(token);if(!bound.source)return null;if(bound.source!==state.info?.source||bound.source_sha256!==state.info?.source_sha256)throw Error('原建筑已切换，未把建议写入其他建筑');return api('prompt-save',{session_id:aiPromptArchiveId,text,document:{origin:'model_ai',source_sha256:bound.source_sha256,project:{name:modelName(),stage:'plan',source:bound.source,contextPath:$('context').value.trim(),size:state.info.size},operations:bound.settings.operations??[]},plan:{operations:bound.settings.operations??[]},context:{contextPath:$('context').value.trim()}})},
  captureViewport,isBusy:()=>state.busy||state.previewBusy||state.commitBusy||state.sessionRestoring||state.transforming||state.versionComparing,
  context:()=>{const s=gather(),info=state.info;if(!info)return null;return {size:info.size,lo:s.whole_region?[0,0,0]:s.lo,hi:s.whole_region?info.size.map(v=>v-1):s.hi,materials:info.materials,allow_overwrite:$('ai-allow-overwrite')?.checked??false}},
- binding:()=>JSON.stringify({source:state.info?.source,source_sha256:state.info?.source_sha256,context:$('context').value.trim(),cameras:$('cameras').value.trim(),settings:gather()}),
+ binding:()=>JSON.stringify({source:state.info?.source,source_sha256:state.info?.source_sha256,context:$('context').value.trim(),cameras:$('cameras').value.trim(),settings:gather(),...(currentEditSelection()?.shape?{edit_selection:currentEditSelection().shape}:{})}),
  componentState:()=>{const group=currentAIGroup();return group?{offset:group.offset??[0,0,0],quarter_turns:group.quarter_turns??0,size:state.info.size,base_bounds:aiBounds(group.base),bounds:aiBounds(group.applied),overwrite:group.overwrite,structure_name:group.structure_name??group.base[0].label,camera_details:componentView(group)}:null},
  focusComponent:async()=>{const group=currentAIGroup(),viewer=$('viewer').contentWindow?.nbtModeler;if(!group||state.busy||state.previewBusy||state.commitBusy||state.sessionRestoring||state.mode!=='3d'||viewer?.status!=='ready')throw Error('请先完成构件预览并打开3D');await viewer.setCamera(componentView(group));$('view-hint').textContent=(group.structure_name??group.base[0].label)+' · 构件观察视角';editSession?.schedule()},
  operationChoices:()=>{try{return gather().operations.map((op,index)=>({index,label:op.label,kind:op.kind}))}catch{return[]}},
@@ -1101,8 +1128,9 @@ apiAssistant=initApiAssistant({
    }
   }
   if(options.mode==='selection_edit'){
-   if(state.previewSettings!==JSON.stringify(before)||state.preview?.geometry_sha256!==patch.baseline_geometry_sha256)throw Error('本次编辑参考的候选已变化，请重新生成')
-   const compiled=await api('selection-edit/compile',{snapshot_key:state.preview.model_key,request:{source:state.info.source,source_sha256:state.info.source_sha256,geometry_sha256:patch.baseline_geometry_sha256,lo:patch.lo,hi:patch.hi,operations:patch.operations.filter(op=>op.enabled!==false),allow_overwrite:!!options.overwrite}})
+   if(state.previewSettings!==JSON.stringify(before)||state.preview?.geometry_sha256!==patch.baseline_geometry_sha256
+     ||JSON.stringify(currentEditSelection()?.shape??null)!==JSON.stringify(patch.selection??null))throw Error('本次编辑参考的候选或选区已变化，请重新生成')
+   const compiled=await api('selection-edit/compile',{snapshot_key:state.preview.model_key,request:{source:state.info.source,source_sha256:state.info.source_sha256,geometry_sha256:patch.baseline_geometry_sha256,lo:patch.lo,hi:patch.hi,...(patch.selection?{selection:patch.selection}:{}),operations:patch.operations.filter(op=>op.enabled!==false),allow_overwrite:!!options.overwrite}})
    next.operations.push(...compiled.operations);await commit('AI选区编辑：'+(options.summary??'自然语言工具步骤'));state.lastAIGroup=null;notifyAIComponent();return
   }
   if(patch.operations){const write_group=crypto.randomUUID(),operations=patch.operations.map(op=>({...structuredClone(op),overwrite:!!options.overwrite,skip_protected:options.mode==='small_structure'&&!!options.skipProtected,write_group}));next.operations.push(...operations);updateComponentRange(next,patch)
@@ -1281,7 +1309,7 @@ function captureEditSession(){
  const preview=comparison==='after'&&state.previewSettings&&state.previewSettings!==JSON.stringify(lastValidSessionSettings)?JSON.parse(state.previewSettings):undefined
  let raw=$('operation-sequence').value;try{if(JSON.stringify(JSON.parse(raw))===JSON.stringify(lastValidSessionSettings.operations))raw=null}catch{}
  const group=currentAIGroup(),ai_component=group?Object.fromEntries(['start','base','applied','offset','overwrite','quarter_turns','structure_name','camera'].filter(key=>group[key]!==undefined).map(key=>[key,structuredClone(group[key])])):null
- return {source:state.info.source,source_sha256:state.info.source_sha256,state:{settings:lastValidSessionSettings,operations_text:raw,controls,view:{mode:state.mode,quality:$('three-quality').value,camera:meta?.camera,cuts:meta?.cuts??[],layer:meta?.layer??$('view-layer').value,cut:Number($('view-cut').value),show_selection:$('show-selection').checked,image_hash:state.selectedImage?.image_sha256??null,image_name:state.selectedImage?.name??null,comparison,preview_settings:preview},drafts,ai_component,ai_candidate:apiAssistant?.capture()??null}}
+ return {source:state.info.source,source_sha256:state.info.source_sha256,state:{settings:lastValidSessionSettings,operations_text:raw,controls,view:{mode:state.mode,quality:$('three-quality').value,camera:meta?.camera,cuts:meta?.cuts??[],layer:meta?.layer??$('view-layer').value,cut:Number($('view-cut').value),show_selection:$('show-selection').checked,...(currentEditSelection()?{edit_selection:currentEditSelection()}:{}),image_hash:state.selectedImage?.image_sha256??null,image_name:state.selectedImage?.name??null,comparison,preview_settings:preview},drafts,ai_component,ai_candidate:apiAssistant?.capture()??null}}
 }
 async function restoreEditSession(saved,recovered={}){
  await feedbackAutosave?.flush()
@@ -1311,7 +1339,7 @@ async function restoreEditSessionCore(saved,recovered){
  }finally{
  restore(pending)
  for(const [id,value]of Object.entries(saved.controls)){const element=$(id);if(!element?.closest('#settings')||element.closest('#operation-list')||!['INPUT','SELECT','TEXTAREA'].includes(element.tagName)||element.readOnly)continue;if(element.type==='checkbox')element.checked=value===true;else element.value=String(value)}
- $('operation-sequence').value=saved.operations_text??JSON.stringify(pending.operations,null,2);operationEditor.sync();$('show-selection').checked=view.show_selection;state.configChanged=true;state.bundle='';syncSelectionRange();updateCount()
+ $('operation-sequence').value=saved.operations_text??JSON.stringify(pending.operations,null,2);operationEditor.sync();$('show-selection').checked=view.show_selection;state.aiEditSelection=view.edit_selection??null;state.configChanged=true;state.bundle='';syncSelectionRange();updateCount()
  if(state.previewSettings&&state.previewSettings!==JSON.stringify(pending))$('preview-state').textContent='已恢复上次画面；参数还有未预览的修改，请更新效果'
  apiAssistant?.restore(saved.ai_candidate,saved.controls?.['ai-result']??'');syncMessageContext();syncMarkers()
  }
