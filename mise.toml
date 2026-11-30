@@ -218,7 +218,15 @@ env = { DEBUG = "pw:browser" }
 run = "pwsh -NoProfile -File scripts/ci-model-delivery.ps1"
 
 [tasks."ci:authoring"]
-description = "Verify building authoring, model and SNBT workflows"
+description = "Run all authoring validation groups locally"
+run = [
+  "mise run ci:authoring-collaboration",
+  "mise run ci:authoring-generation",
+  "mise run ci:authoring-delivery",
+]
+
+[tasks."ci:authoring-collaboration"]
+description = "Verify Agent delegation, supervision and creative workflow contracts"
 env = { DEBUG = "pw:browser", NBTCREATOR_TEST_SNBT = "1" }
 run = [
   "node tests/run-suite.mjs authoring-run",
@@ -234,6 +242,13 @@ run = [
   "node tests/run-suite.mjs detail-search",
   "node tests/run-suite.mjs detail-candidate-review",
   "node tests/run-suite.mjs detail-study-events",
+  "node tests/run-suite.mjs --prebuilt creation-workflows",
+]
+
+[tasks."ci:authoring-generation"]
+description = "Verify building geometry, planning, previews and quality"
+env = { DEBUG = "pw:browser", NBTCREATOR_TEST_SNBT = "1" }
+run = [
   "node tests/run-suite.mjs roof-curves",
   "node tests/run-suite.mjs pendant-lights",
   "python -B tests/engine/architectural-bay.py",
@@ -244,8 +259,13 @@ run = [
   "node tests/run-suite.mjs building-generation-benchmark",
   "node tests/run-suite.mjs --prebuilt architecture-preview",
   "node tests/run-suite.mjs --prebuilt contextual-facade-preview",
-  "node tests/run-suite.mjs --prebuilt creation-workflows",
   "node tests/run-suite.mjs --prebuilt building-quality",
+]
+
+[tasks."ci:authoring-delivery"]
+description = "Verify model delivery, versioning and desktop authoring flows"
+env = { DEBUG = "pw:browser", NBTCREATOR_TEST_SNBT = "1" }
+run = [
   "node tests/run-suite.mjs beam-rhythm",
   "node tests/run-suite.mjs wavelet-eave",
   "node tests/run-suite.mjs model-workflow",
@@ -260,7 +280,7 @@ run = [
 ]
 
 [tasks."ci:package"]
-description = "Build and verify a Windows portable package; pass an optional output directory"
+description = "Build and verify a Windows portable package, or run a single -Phase"
 run = "pwsh -NoProfile -File scripts/ci-portable.ps1"
 
 [tasks."ci:verify"]
