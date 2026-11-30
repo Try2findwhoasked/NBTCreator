@@ -36,8 +36,8 @@ function pavilion(width) {
   const shellSpec = shell.recipe.arguments
   const left = center - Math.floor(width / 2)
   const right = left + width - 1
-  // Retain the sample's stone floor, rear posts, two side rails and slab roof.
-  // The generated facade owns the front posts and the entire entry wall.
+  // The facade owns the front posts. Place the side rails after those posts
+  // so their saved arms can be checked against the complete set of neighbours.
   const original = shellSpec.operations
   shell.position = [left - 1, 0, 0]
   shellSpec.size = [width + 2, roofY + 1, 11]
@@ -45,8 +45,6 @@ function pavilion(width) {
     {...original[0], hi: [width + 1, 0, 10]},
     {...original[4], hi: [1, beamY, 9]},
     {...original[5], lo: [width, floor, 9], hi: [width, beamY, 9]},
-    {...original[6], lo: [1, floor, front + depth]},
-    {...original[7], lo: [width, floor, front + depth], hi: [width, floor, 8]},
     {...original[8], lo: [0, roofY, 2], hi: [width + 1, roofY, 10]},
   ]
   const facade = {
@@ -60,6 +58,11 @@ function pavilion(width) {
   }
   plan.parts.push({id: 'facade', role: 'structure', position: [left, floor, front],
     recipe: {tool: 'facade_compile', arguments: facade}})
+  plan.parts.push({id: 'side_rails', role: 'structure', position: shell.position,
+    recipe: {tool: 'structure', arguments: {...shellSpec, name: '侧栏', operations: [
+      {...original[6], lo: [1, floor, front + depth]},
+      {...original[7], lo: [width, floor, front + depth], hi: [width, floor, 8]},
+    ]}}})
   plan.name = `入口亭 · ${width}格立面`
   plan.size = [35, 9, 12]
   // The facade supplies an already-open doorway. The sample is an open pavilion.
