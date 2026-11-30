@@ -125,6 +125,14 @@ def prepare_review(workspace, folder, run, merge, request):
     pack = dict(schema_version=1, merge_sha256=merge['merge_sha256'], target=target, before=before,
                 after=after_source, rooms=sorted(affected), interfaces=interfaces, checks=checks,
                 required_views=sorted(required), cameras_sha256=protocol.fingerprint('cameras', cameras))
+    visual_knowledge = [
+        dict(package_id=selected['package_id'], **check)
+        for selected in merge['candidates']
+        for check in run['packages'][selected['package_id']].get('knowledge_checks', [])
+        if 'view' in check
+    ]
+    if visual_knowledge:
+        pack['visual_knowledge_checks'] = visual_knowledge
     key = protocol.fingerprint('authoring_review_pack', pack)
     camera_file = folder / ('cameras-' + key + '.json')
     camera_bytes = protocol.canonical(cameras)

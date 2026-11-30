@@ -22,14 +22,16 @@ PROMPTS = {
     'component': (
         '你负责此构件批次。先读必需方块页，核对旧状态、墙层、支点和使用侧。',
         '参考裁片用于理解所见轮廓。新状态须符合 Minecraft Java 1.20.1。',
-        '用全局 XYZ 和 [state, wall] 回传旧值、目标值及必要页回执。逐件列接点、站位和复验机位。',
+        '桌椅、靠墙书架和桌面摆件可用 authoring.try_place 表达关系，试摆通过后提交同一计划和哈希。',
+        '批量摆放可按写盒用 authoring.try_edit，然后用通过的局部操作与试摆哈希提交。精确补丁仍用全局 XYZ 和 [state, wall]。',
+        '核对知识检查的实际格点与待看机位。逐件列接点、站位和复验机位。',
         '范围或父源变化时要求重新签发，收到局部反馈时按具体坐标复验。',
     ),
 }
 
 BASE_ACTIONS = ('claim', 'heartbeat', 'release', 'brief', 'context', 'block_state')
 ROLE_ACTIONS = {'lead': ('inspect', 'issue', 'plan_merge', 'prepare_review', 'record_observation', 'save_draft'),
-                'region': ('issue', 'reissue', 'report_region'), 'component': ('submit',) + MANAGER_ACTIONS}
+                'region': ('issue', 'reissue', 'report_region'), 'component': ('try_edit', 'try_place', 'submit') + MANAGER_ACTIONS}
 
 
 def valid_invite(package, session):
@@ -127,6 +129,12 @@ def summary(package):
                 components=candidate['components'] if candidate else [], report=report)
     if 'supervision' in package:
         result['supervision'] = supervision_summary(package)
+    if candidate and 'placement' in candidate:
+        result['placement'] = candidate['placement']
+    if candidate and candidate.get('contacts'):
+        result['contacts'] = candidate['contacts']
+    if candidate and candidate.get('knowledge'):
+        result['knowledge'] = candidate['knowledge']
     return result
 
 
@@ -160,13 +168,15 @@ def projection(workspace, folder, run, request):
             result['reviews'] = [{key: row[key] for key in ('sha256', 'ready', 'missing_rooms', 'missing_views', 'issues')}
                                  for row in run.get('reviews', {}).values()]
     elif section == 'brief':
-        fields = ('write_boxes', 'read_boxes', 'protected_boxes', 'components', 'expected_views', 'goal',
-                  'required_checks', 'detail_checks')
+        fields = ('write_boxes', 'write_selection', 'read_boxes', 'protected_boxes', 'components', 'expected_views', 'goal', 'required_checks', 'contact_checks', 'detail_checks')
         result.update({key: package[key] for key in fields if key in package})
         result['budget'] = dict(max_written_positions=working.limits['max_written_positions'], max_changed_positions=working._budget())
         result['reference_refs'] = role_refs
         result['prompt'] = list(PROMPTS[role])
         result['tools'] = ['authoring.' + action for action in BASE_ACTIONS + ROLE_ACTIONS[role]]
+        if package.get('knowledge_bundle'):
+            from nbt_agent.authoring_knowledge import projection as knowledge_projection
+            result.update(knowledge_projection(workspace, package))
         if depth == 1:
             constraints = {key: working.context[key] for key in ('mode', 'start', 'targets', 'openings', 'route_legs',
                            'protected_boxes', 'protected_paths', 'reserved_boxes') if key in working.context}

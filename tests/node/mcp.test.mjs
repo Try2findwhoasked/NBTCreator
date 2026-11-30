@@ -161,7 +161,12 @@ test('host-held invitation exposes only tools for its role and binds the claimed
   assert.equal(hello.capabilities.resources, undefined)
   const list = await client.request('tools/list')
   assert.deepEqual(list.tools.map(tool => tool.name).sort(),
-    ['block_state', 'brief', 'claim', 'context', 'heartbeat', 'release', 'submit'].map(name => 'authoring.' + name))
+    ['block_state', 'brief', 'claim', 'context', 'heartbeat', 'release', 'submit', 'try_edit', 'try_place'].map(name => 'authoring.' + name))
+  const placement = list.tools.find(tool => tool.name === 'authoring.try_place')
+  assert.equal(placement.annotations.readOnlyHint, true)
+  assert.deepEqual(placement.inputSchema.properties.plan.properties.items.items.properties.relation.properties.kind.enum,
+    ['on', 'against', 'at_use_side'])
+  assert.deepEqual(placement.inputSchema.properties.page_receipts.items.required, ['page', 'content_sha256', 'proof'])
   assert.equal((await call(client, 'authoring.claim', { package_id: 'another', owner: '代理', request_id: requestId() })).error.code, 'INVALID_ARGUMENTS')
   const claimed = await call(client, 'authoring.claim', { owner: '代理', request_id: requestId() })
   assert.equal(claimed.ok, true, JSON.stringify(claimed.error))
@@ -169,6 +174,39 @@ test('host-held invitation exposes only tools for its role and binds the claimed
   await fs.writeFile(session, JSON.stringify({ ...invitation, lease_token: claimed.data.lease_token, fence: claimed.data.lease.fence }))
   const brief = await call(client, 'authoring.brief')
   assert.equal(brief.data.role, 'component')
+  const pages = await Promise.all([0, 1].map(page => call(client, 'authoring.context', { page })))
+  const batched = await call(client, 'authoring.context', { pages: [1, 0] })
+  assert.deepEqual(batched.data.contexts, [pages[1].data, pages[0].data])
+  const source = path.join(dir, brief.data.source_binding.source)
+  const sourceBytes = await fs.readFile(source)
+  try {
+    await fs.appendFile(source, '\n')
+    const stale = await call(client, 'authoring.context', { page: 0 })
+    assert.equal(stale.error.code, 'STALE_SOURCE')
+  } finally {
+    await fs.writeFile(source, sourceBytes)
+  }
+  const recovered = await call(client, 'authoring.context', { page: 0 })
+  assert.deepEqual(recovered.data, pages[0].data)
+  await fs.writeFile(session, JSON.stringify({ ...invitation, lease_token: claimed.data.lease_token, fence: claimed.data.lease.fence + 1 }))
+  try {
+    const fenced = await call(client, 'authoring.context', { page: 0 })
+    assert.equal(fenced.error.code, 'LEASE_FENCE_CONFLICT')
+  } finally {
+    await fs.writeFile(session, JSON.stringify({ ...invitation, lease_token: claimed.data.lease_token, fence: claimed.data.lease.fence }))
+  }
+  const read = { read_sha256: pages[0].data.read_sha256, page_receipts: pages.map(page => page.data.page_receipt) }
+  const edit_groups = [{ write_box: 0, operations: [
+    { kind: 'box', lo: [0, 0, 0], hi: [0, 0, 0], state: 'stone_bricks' }
+  ] }]
+  const preview = await call(client, 'authoring.try_edit', { ...read, edit_groups })
+  assert.equal(preview.ok, true, JSON.stringify(preview.error))
+  assert.equal(preview.data.changed_positions, 1)
+  const components = brief.data.components.map(({ id }) => ({ id, status: 'complete' }))
+  const submitted = await call(client, 'authoring.submit',
+    { ...read, edit_groups, components, trial_sha256: preview.data.trial_sha256, request_id: requestId() })
+  assert.equal(submitted.ok, true, JSON.stringify(submitted.error))
+  assert.equal(submitted.data.changed_positions, 1)
   assert.equal((await call(client, 'render.model')).error.code, 'TOOL_UNAVAILABLE')
 })
 

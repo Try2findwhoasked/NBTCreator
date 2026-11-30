@@ -136,7 +136,7 @@ def _repair_replay(working, frozen, packages, changes, selected):
     return replay
 
 
-def build_candidate(workspace, run, selected, *, check_parent):
+def build_candidate(workspace, run, selected, *, check_parent, diagnose_routes=False):
     working = open_baseline(workspace, run, check_parent=check_parent)
     packages, changes = selected_patches(run, selected)
     if len(changes) > working.limits['max_written_positions']:
@@ -160,16 +160,35 @@ def build_candidate(workspace, run, selected, *, check_parent):
     except ModelConflict as exc:
         conflicts = [dict(item, package_id=changes.get(tuple(item.get('pos', [])), (None,))[0])
                      for item in exc.conflicts[:32]]
-        protocol.error(exc.code, str(exc), details={'conflicts': conflicts})
+        details = {'conflicts': conflicts}
+        if diagnose_routes and exc.code in ('ROUTE_FAILED', 'ROUTE_LEG_FAILED'):
+            from nbt_composition.route_diagnosis import diagnose_route
+            model = working.model
+            if model is before:
+                model = working._stage_edits(row for _, row in changes.values())[0]
+            details['route_diagnosis'] = diagnose_route(before, model, working.context, exc, changes)
+        protocol.error(exc.code, str(exc), details=details)
     except ChangePolicyError as exc:
         protocol.error(exc.kind, str(exc), details={'total': exc.total, 'positions': list(exc.positions)[:32]})
+    from nbt_agent.authoring_contacts import evaluate_contacts
+    from nbt_agent.authoring_knowledge import evaluate
+    for package in packages.values():
+        candidate = package['candidate']
+        contacts = evaluate_contacts(package, working)
+        if any(row['status'] != 'passed' for row in contacts):
+            protocol.error('CONTACT_CHECK_FAILED', '合模后实际半格接触未满足要求',
+                           details={'package_id': package['id'], 'contacts': contacts})
+        if evaluate(workspace, package, working, candidate['patches']) != candidate.get('knowledge'):
+            protocol.error('KNOWLEDGE_CHECK_FAILED', '合模后知识检查结果与提交不一致',
+                           details={'package_id': package['id']})
     return working, packages, difference, validation
 
 
 def plan_merge(workspace, folder, run, request):
     if len(run['merges']) >= 128:
         raise ValueError('该运行最多保留 128 次合模预检')
-    working, packages, difference, validation = build_candidate(workspace, run, request['candidates'], check_parent=True)
+    working, packages, difference, validation = build_candidate(
+        workspace, run, request['candidates'], check_parent=True, diagnose_routes=request.get('diagnose_routes', False))
     specification = dict(parent=run['baseline'], candidates=request['candidates'],
                          references_sha256=(run['references'] or {}).get('sha256'), model_sha256=difference['model_sha256'])
     merge_sha256 = protocol.fingerprint('authoring_merge', specification)

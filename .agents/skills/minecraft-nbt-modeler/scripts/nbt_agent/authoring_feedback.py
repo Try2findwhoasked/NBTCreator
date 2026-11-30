@@ -3,11 +3,16 @@ from nbt_agent.protocol import fingerprint
 
 
 RECOVERY = {
-    'WRITE_OUT_OF_SCOPE': ('component', '复核写区及局部原点，按全局 XYZ 回传。'),
+    'WRITE_OUT_OF_SCOPE': ('component', '核对本包写盒、可写选区和局部原点。逐格补丁使用全局 XYZ。'),
     'PROTECTED_POSITION': ('component', '让上级核对该保护坐标与安装方式。'),
     'PATCH_BASE_MISMATCH': ('component', '重读对应页，核对坐标、旧方块和墙层。'),
     'READ_PAGE_REQUIRED': ('component', '读取列出的必要页，并随补丁回传各页回执。'),
     'READ_PAGE_INVALID': ('component', '使用当前包、修订及租约重新读取对应页。'),
+    'TRIAL_CHANGED': ('component', '重新试摆需要提交的操作，核对试摆哈希。'),
+    'CONTACT_CHECK_FAILED': ('component', '按回执坐标核对半砖朝向、承托或接缝。'),
+    'PLACEMENT_TRIAL_CHANGED': ('component', '用当前租约、读页和同一摆放计划重新试摆。'),
+    'KNOWLEDGE_CHECK_FAILED': ('component', '根据差异格点修正试摆。要求与实际范围冲突时联系区域负责人。'),
+    'KNOWLEDGE_SOURCE_CHANGED': ('lead', '核对参考集合、资料启用状态和原文哈希，必要时使用当前来源重新签发。'),
     'WRITE_SCOPE_OVERLAP': ('region', '重新划分两个工作包的写区或向上级申报共享接口。'),
     'READ_DEPENDENCY_CHANGED': ('region', '核对被改动的支点，调整划分后重新签发。'),
     'DETAIL_CHECK_FAILED': ('region', '按构件回执定位缺块、托件接面或遮挡位置，再复验候选。'),

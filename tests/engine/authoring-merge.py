@@ -493,6 +493,51 @@ class Merge(Inn):
         self.assertEqual(reply['details']['dependencies'][0]['reader'], 'desk_batch')
         self.assertEqual(list(self.source.parents[2].glob('v_model_*')), [])
 
+    def test_route_diagnosis_locates_a_sufficient_rollback_without_publishing(self):
+        import json
+        from nbt_assembly import Volume
+        from nbt_project.batches import sha
+        from nbt_refine import save_master
+
+        model = Volume((16, 10, 12))
+        model.box((0,0,0), (15,0,11), 'stone')
+        model.box((7,1,0), (7,2,11), 'stone')
+        openings = [(2,3), (8,9)]
+        for start, end in openings:
+            model.box((7,1,start), (7,2,end), 'air')
+        save_master(self.source, model, set())
+        self.parent_hash = sha(self.source)
+        file = self.source.parents[1] / 'coordinates.json'
+        file.write_text(json.dumps(dict(mode='standalone', openings=[], require_enclosure=False,
+                                        require_routes=True, start=[2.5,1,5.5], targets={'east':[12.5,1,5.5]})),
+                        encoding='utf8')
+        self.call('create', mode='existing_draft', task='Furnish both passages')
+        self.call('bind_baseline', run_revision=1, source=str(self.source), source_sha256=self.parent_hash,
+                  spaces=[dict(id='hall', purpose='Cross the hall', box=box((0,1,0),(15,2,11)))])
+        root = self.claim('root')
+        self.issue(root, dict(id='hall', write_boxes=[box((6,1,1),(8,3,10))]))
+        region = self.claim('hall')
+        receipts = []
+        for index, (start, end) in enumerate(openings):
+            key = f'passage-{index}'
+            spec = dict(id=key, write_boxes=[box((7,1,start),(7,2,end))],
+                        components=[dict(id=f'obstacle-{index}', intent='Place an obstacle', position=[7,1,start])])
+            self.issue(region, spec)
+            edits = [dict(pos=[7,y,z], before=['minecraft:air',False], after=['minecraft:stone',False])
+                     for y in (1,2) for z in range(start,end+1)]
+            receipts.append(self.submit(self.claim(key), spec, edits))
+        params = self.merge_params(root, self.select(*receipts))
+        failed = self.call('plan_merge', error='ROUTE_FAILED', **params)
+        self.assertNotIn('route_diagnosis', failed['details'])
+        diagnosed = self.call('plan_merge', error='ROUTE_FAILED', diagnose_routes=True, **params)
+        report = diagnosed['details']['route_diagnosis']
+        self.assertEqual(report['status'], 'verified_route_recovery')
+        self.assertEqual(report['route'], 'host')
+        self.assertLessEqual(report['position_count'], 4)
+        self.assertEqual(len({row['package_id'] for row in report['positions']}), 1)
+        self.assertEqual(sha(self.source), self.parent_hash)
+        self.assertEqual(list(self.source.parents[2].glob('v_model_*')), [])
+
     def test_old_wall_layer_and_protected_position(self):
         _, _, left, _ = self.delegate(protected=[box((4, 5, 3), (4, 5, 3))])
         worker = self.claim(left['id'])

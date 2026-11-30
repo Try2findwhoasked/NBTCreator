@@ -6,13 +6,14 @@ import nbt_agent.protocol as protocol
 def schema():
     return json.loads((Path(__file__).resolve().parents[2]/'tool-catalog.json').read_text(encoding='utf8'))['machine_protocol']
 
-def dispatch(workspace,request,*,session=None):
+def dispatch(workspace,request,*,session=None,context_reader=None):
     request_id=request.get('request_id') if isinstance(request,dict) else None
     try:
         if not isinstance(request,dict) or set(request)-{'protocol_version','request_id','method','params'}:protocol.error('INVALID_REQUEST','请求字段无效')
         if type(request.get('protocol_version')) is not int or request['protocol_version']!=protocol.PROTOCOL_VERSION:protocol.error('PROTOCOL_VERSION_UNSUPPORTED','不支持的机器接口版本')
         protocol.request_key(request)
-        method=request.get('method');definition=schema()['methods'].get(method) if isinstance(method,str) else None
+        catalogue=schema()
+        method=request.get('method');definition=catalogue['methods'].get(method) if isinstance(method,str) else None
         if definition is None:protocol.error('METHOD_NOT_FOUND','未知机器接口方法')
         params=request.get('params',{})
         if session is not None:
@@ -30,6 +31,10 @@ def dispatch(workspace,request,*,session=None):
         kinds={'string':str,'integer':int,'object':dict,'array':list,'boolean':bool}
         for key,value in params.items():
             if type(value) is not kinds[definition['fields'][key]]:protocol.error('INVALID_REQUEST','参数类型无效：'+key)
+        for key, name in definition.get('field_schemas', {}).items():
+            if key in params:
+                from nbt_agent.structure import _schema
+                _schema(params[key], catalogue['schemas'][name], key)
         if definition['mutation'] and not request_id:protocol.error('REQUEST_ID_REQUIRED','写操作必须提供稳定 request_id；重试使用原编号和原参数')
         args=dict(params)
         if definition['mutation']:args['request_id']=request_id
@@ -47,7 +52,7 @@ def dispatch(workspace,request,*,session=None):
             else:result=nbt_prompts.task_action(workspace,action,args)
         elif namespace=='authoring':
             from nbt_project import authoring_runs
-            result=authoring_runs.dispatch(workspace,action,args,session=session)
+            result=authoring_runs.dispatch(workspace,action,args,session=session,context_reader=context_reader)
         elif namespace=='annotations':
             import nbt_project.feedback as nbt_feedback
             if action=='scan':result=nbt_feedback.scan(workspace,nbt_feedback_source(workspace,params['version']) if params.get('version') else None)
@@ -80,6 +85,8 @@ def main():
                 from nbt_agent.authoring_views import scoped_schema
                 allowed=scoped_schema(args.workspace.resolve(),session)
                 data['methods']={key:value for key,value in data['methods'].items() if key in allowed}
+                names = {name for method in data['methods'].values() for name in method.get('field_schemas', {}).values()}
+                data['schemas'] = {key: value for key, value in data.get('schemas', {}).items() if key in names}
             print(json.dumps(data,ensure_ascii=False));return 0
         if args.request!='-' and Path(args.request).stat().st_size>2*1024*1024:protocol.error('INVALID_REQUEST','请求超过2MiB')
         raw=sys.stdin.read(2*1024*1024+1) if args.request=='-' else Path(args.request).read_text(encoding='utf-8-sig')

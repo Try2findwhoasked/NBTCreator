@@ -111,3 +111,54 @@ def diagnose_access(before, model, start, targets, failed_feet, changes, *,
                 positions=[dict(pos=list(pos), package_id=changes[pos][0],
                                 before=changes[pos][1]['before'][0], after=changes[pos][1]['after'][0])
                            for pos in sorted(sufficient)[:MAX_REPORTED_POSITIONS]])
+
+
+def diagnose_route(before, candidate, context, conflict, changes):
+    detail = conflict.conflicts[0]
+    name = detail['name'] if conflict.code == 'ROUTE_LEG_FAILED' else 'host'
+    report = detail['report'] if conflict.code == 'ROUTE_LEG_FAILED' else detail
+    route = context if conflict.code == 'ROUTE_FAILED' else next(row for row in context['route_legs'] if row['name'] == name)
+
+    def verify(model):
+        barriers = route.get('validation_only_barriers', []) if conflict.code == 'ROUTE_LEG_FAILED' else []
+        if barriers:
+            checked = Volume(model.size)
+            checked.blocks = dict(model.blocks)
+            for box in barriers:
+                checked.box(box['lo'], box['hi'], 'stone')
+        else:
+            checked = model
+        return check_routes(checked, route['start'], route['targets'], max_poses=MAX_POSES)
+
+    reference = verify(before)
+    failed = {row['name'] for row in report['targets'] if not row['reachable']}
+    paths = [row['path'] for row in reference['targets'] if row['reachable'] and row['name'] in failed]
+    if not reference['passed']:
+        return dict(route=name, status='baseline_not_verified', probes=1)
+    writers = defaultdict(set)
+    for pos, (owner, change) in changes.items():
+        if _geometry_changed(change):
+            writers[owner].add(pos)
+    positions = frozenset().union(*writers.values())
+    corridor = _path_writes(paths, positions, clearance_radius(PLAYER_WIDTH))
+    groups = [corridor, *[frozenset(cells) for _, cells in sorted(
+        writers.items(), key=lambda row: (-len(row[1] & corridor), len(row[1]), row[0]))], positions]
+    attempted = {frozenset()}
+    probes = 1
+    for restore in groups:
+        if restore in attempted:
+            continue
+        if probes >= MAX_PROBES:
+            break
+        attempted.add(restore)
+        alternate = Volume(candidate.size)
+        alternate.blocks = dict(candidate.blocks)
+        for pos in restore:
+            alternate.put(pos, before.get(pos))
+        recovered = verify(alternate)
+        probes += 1
+        if recovered['passed']:
+            return dict(route=name, status='verified_route_recovery', probes=probes,
+                        position_count=len(restore), positions_truncated=len(restore) > 32,
+                        positions=[dict(pos=list(pos), package_id=changes[pos][0]) for pos in sorted(restore)[:32]])
+    return dict(route=name, status='no_verified_recovery', probes=probes, budget_reached=probes >= MAX_PROBES)

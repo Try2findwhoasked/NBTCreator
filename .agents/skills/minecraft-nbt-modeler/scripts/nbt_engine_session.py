@@ -14,8 +14,10 @@ def tools():
     return json.loads((Path(__file__).resolve().parents[1]/'tool-catalog.json').read_text(encoding='utf8'))['agent_session']['tools']
 
 
-def serve(workspace,source,sink):
+def serve(workspace,source,sink,*,package_session=None):
+    from nbt_project.authoring_runs import AuthoringContextReader
     session=ModellingSession(workspace);revision=engine_revision()
+    authoring_context=AuthoringContextReader()
     while True:
         raw=source.readline(MAX_REQUEST+2)
         if not raw:return
@@ -34,7 +36,16 @@ def serve(workspace,source,sink):
                 params=request['params']
                 if not isinstance(params,dict):raise ValueError('params须为对象')
                 with redirect_stdout(sys.stderr):
-                    if request['method']=='agent':
+                    if request['method']=='authoring_context':
+                        if params.get('method')!='authoring.context':
+                            raise ValueError('只读页会话仅开放 authoring.context')
+                        from nbt_agent.machine import dispatch
+                        from nbt_project.request_paths import read_request_json
+                        scope=read_request_json(package_session,max_bytes=8192) if package_session else None
+                        result=dispatch(workspace,params,session=scope,context_reader=authoring_context)
+                    elif package_session:
+                        raise ValueError('受限工作包会话只开放读取方块页')
+                    elif request['method']=='agent':
                         if set(params)!={'tool','arguments'} or params['tool'] not in tools():raise ValueError('会话仅开放候选编译与只读查询工具')
                         if not isinstance(params['arguments'],dict) or params['arguments'].get('preview') or params['arguments'].get('review'):raise ValueError('会话不生成预览或审阅文件，请使用单次预览命令')
                         result=session.call(params['tool'],params['arguments'])
@@ -57,9 +68,9 @@ def serve(workspace,source,sink):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--workspace',type=Path,default=Path.cwd());args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--workspace',type=Path,default=Path.cwd());parser.add_argument('--package-session',type=Path);args=parser.parse_args()
     if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf8')
-    serve(args.workspace.resolve(),sys.stdin.buffer,sys.stdout.buffer)
+    serve(args.workspace.resolve(),sys.stdin.buffer,sys.stdout.buffer,package_session=args.package_session)
 
 
 if __name__=='__main__':main()

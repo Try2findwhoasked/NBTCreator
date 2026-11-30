@@ -55,8 +55,9 @@ def compile_object(workspace, arguments, *, legacy_window_sill=False):
             arguments['form']={'pitch':arguments['spacing'],**arguments['form']}
     kind=arguments['kind'];style=arguments.get('style','classic');w,h,d=arguments['size'];x,y,z=w-1,h-1,d-1
     slender_beam=kind=='beam' and arguments.get('form',{}).get('profile')=='rectangular'
-    if w<3 or min(h,d)<(1 if slender_beam else 3):
-        raise ValueError('矩形梁跨度至少3格、截面至少1格；其他构件每轴至少3格')
+    low_table = kind == 'table' and style == 'open'
+    if w < 3 or h < (1 if slender_beam else 2 if low_table else 3) or d < (1 if slender_beam else 3):
+        raise ValueError('矩形梁跨度至少3格、截面至少1格；开放式桌高至少2格；其他尺寸至少3格')
     from nbt_building.structural_members import selected
     if selected(kind,arguments.get('form',{})):
         if style!='classic' or set(original_arguments)&{'spacing','thickness'}:

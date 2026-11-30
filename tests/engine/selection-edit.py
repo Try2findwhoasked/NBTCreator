@@ -16,6 +16,28 @@ class SelectionEdit(unittest.TestCase):
  def compiled(self,operations,**kwargs):return dispatch('compile',dict(self.request,operations=operations,**kwargs))['operations']
  def test_exact_palette_runs_include_local_coordinates_and_wall_membership(self):
   data=dispatch('context',self.request);self.assertEqual(data['size'],[4,4,4]);self.assertEqual(data['solid_blocks'],6);self.assertTrue(data['air_omitted']);points={(x+i,y,z):[data['palette'][id],wall] for x,y,z,n,id,wall in data['runs'] for i in range(n)};self.assertEqual(len(points),6);self.assertEqual(points[(0,0,0)][1],1);self.assertNotIn((0,3,0),points);self.assertEqual(self.source.read_bytes(),self.original)
+ def test_irregular_shape_filters_read_context_and_fences_every_write(self):
+  bounds=dict(lo=[4,0,4],hi=[6,0,6])
+  selection=dict(include=[bounds],exclude=[dict(lo=[5,0,5],hi=[6,0,6])])
+  request=dict(self.request,**bounds,selection=selection)
+  data=dispatch('context',request)
+  self.assertEqual(data['solid_blocks'],5)
+  self.assertEqual(data['shape']['exclude'],[dict(lo=[1,0,1],hi=[2,0,2])])
+  def replace(lo, hi):
+   return dict(kind='replace',lo=lo,hi=hi,from_states=['stone_bricks'],state='andesite',classification='inherit')
+  full=dispatch('compile',dict(request,operations=[replace([0,0,0],[2,0,2])]))['operations']
+  with self.assertRaisesRegex(ValueError,'实际写入超出限定选区'):
+   simulate_plan(self.model,self.walls,dict(operations=full),self.config)
+  valid=dispatch('compile',dict(request,operations=[replace([0,0,0],[2,0,0]),replace([0,0,1],[0,0,2])]))['operations']
+  protection=dict(self.config,protected_boxes=[dict(lo=[4,0,5],hi=[4,0,5])])
+  with self.assertRaisesRegex(ValueError,'保护|protected'):
+   simulate_plan(self.model,self.walls,dict(operations=valid),protection)
+  model,walls,_=simulate_plan(self.model,self.walls,dict(operations=valid),self.config)
+  self.assertEqual(model.get((5,0,5)),'minecraft:stone_bricks')
+  self.assertEqual(model.get((6,0,4)),'minecraft:andesite')
+  self.assertEqual(model.get((4,0,6)),'minecraft:andesite')
+  self.assertEqual(walls,self.walls)
+
  def test_translation_changes_points_once_and_keeps_offsets_radii_and_vectors(self):
   op=dict(kind='geometry',label='球体',lo=[0,0,0],hi=[3,3,3],geometry=dict(shape='sphere',centre=[1.5,1.5,1.5],radius=1),state='stone',mode='add');compiled=self.compiled([op])[0];self.assertEqual(compiled['geometry']['centre'],[5.5,2.5,5.5]);self.assertEqual(compiled['geometry']['radius'],1);self.assertEqual(compiled['write_bounds']['lo'],[4,1,4]);self.assertEqual(compiled['lo'],[4,1,4])
  def test_copy_destination_outside_selection_is_rejected_on_actual_write(self):

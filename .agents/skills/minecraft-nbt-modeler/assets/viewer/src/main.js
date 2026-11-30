@@ -1,7 +1,8 @@
 // Adapted from mattzh72/minecraft-builder-skill ce57d48; Apache-2.0. See LICENSE.upstream.
 import { vec3 } from 'gl-matrix'
 import { ViewCamera } from './camera-controls.mjs'
-import { MeshNormalMaterial,Scene,Box3,Vector2,Vector3,Raycaster,Matrix3,BufferGeometry,Float32BufferAttribute,OrthographicCamera } from 'three'
+import {editSelectionTriangles} from './edit-selection-shape.mjs'
+import { Mesh,MeshBasicMaterial,MeshNormalMaterial,Scene,Box3,Vector2,Vector3,Raycaster,Matrix3,BufferGeometry,Float32BufferAttribute,OrthographicCamera } from 'three'
 import { captureDetailBuffers } from './detail-buffers.js'
 import { BlockState, Structure, ThreeStructureRenderer, ChunkBuilder, loadDefaultPackResources } from '@mattzh72/lodestone'
 import {installMeshScheduling} from './mesh-scheduling.mjs'
@@ -215,7 +216,12 @@ async function main() {
   const selectionBox=new RangeBox(new Box3(new Vector3(),new Vector3(1,1,1)),0x77e7b2)
   const pickedBox=new RangeBox(new Box3(new Vector3(),new Vector3(1,1,1)),0xffd469)
   for(const helper of [selectionBox,pickedBox]){helper.visible=false;helper.material.depthTest=false;helper.material.transparent=true;helper.material.opacity=.95;helper.renderOrder=1000;selectionScene.add(helper)}
-  let selectionRange=null
+  const selectedShape = new Mesh(new BufferGeometry(),
+    new MeshBasicMaterial({color:0x77e7b2,transparent:true,opacity:.35,depthTest:false,depthWrite:false}))
+  selectedShape.visible=false
+  selectedShape.renderOrder=999
+  selectionScene.add(selectedShape)
+  let selectionRange=null, selectionKey=''
   let commentMarkers=[]
   const markerLayer=document.createElement('div');markerLayer.className='voxel-marker-layer';document.body.append(markerLayer)
   function clearCommentMarkers(){for(const item of commentMarkers){selectionScene.remove(item.box);item.box.geometry.dispose();item.box.material.dispose()};commentMarkers=[];markerLayer.replaceChildren()}
@@ -445,7 +451,7 @@ async function main() {
     observer.disconnect()
     if (frameRequest) cancelAnimationFrame(frameRequest)
     if (renderTimer) clearTimeout(renderTimer)
-    for(const helper of [selectionBox,pickedBox]){helper.geometry.dispose();helper.material.dispose()}
+    for(const helper of [selectionBox,pickedBox,selectedShape]){helper.geometry.dispose();helper.material.dispose()}
     clearCommentMarkers();markerLayer.remove()
     differences.clear()
     protection.clear()
@@ -454,10 +460,23 @@ async function main() {
     renderer.dispose()
   }, { once: true })
   function setSelectionRange(range){
-    selectionRange=range
-    selectionBox.visible=Boolean(range)&&range.lo.every((v,i)=>Number.isInteger(v)&&Number.isInteger(range.hi[i])&&v>=0&&v<=range.hi[i]&&range.hi[i]<size[i])
-    if(selectionBox.visible){selectionBox.box.min.fromArray(range.lo);selectionBox.box.max.fromArray(range.hi.map(v=>v+1));selectionBox.updateMatrixWorld(true)}
-    requestRender();return {visible:selectionBox.visible,range:selectionRange}
+    const visible=Boolean(range)&&range.lo.every((v,i)=>Number.isInteger(v)&&Number.isInteger(range.hi[i])&&v>=0&&v<=range.hi[i]&&range.hi[i]<size[i])
+    const key=JSON.stringify(visible?range:null)
+    if(key!==selectionKey){
+      selectionKey=key
+      selectionRange=range
+      selectionBox.visible=visible&&!range.shape
+      if(selectionBox.visible){selectionBox.box.min.fromArray(range.lo);selectionBox.box.max.fromArray(range.hi.map(v=>v+1));selectionBox.updateMatrixWorld(true)}
+      selectedShape.visible=visible&&!!range.shape
+      selectedShape.geometry.dispose()
+      selectedShape.geometry=new BufferGeometry()
+      if(selectedShape.visible){
+        const vertices=editSelectionTriangles(range)
+        selectedShape.geometry.setAttribute('position',new Float32BufferAttribute(vertices,3))
+      }
+      requestRender()
+    }
+    return {visible:selectionBox.visible||selectedShape.visible,range:selectionRange}
   }
   const raycaster=new Raycaster()
   function pickBlock(x,y){
@@ -494,7 +513,7 @@ async function main() {
     transformStatus:()=>componentGizmo.state(),transformHandles:()=>componentGizmo.screenHandles(),
     setSelectionRange,pickBlock,setCommentMarkers,
     commentMarkerStatus:()=>commentMarkers.map(({number,position,status})=>({number,position,status})),
-    selectionStatus:()=>({visible:selectionBox.visible,range:selectionRange}),
+    selectionStatus:()=>({visible:selectionBox.visible||selectedShape.visible,range:selectionRange}),
     setPicking:(enabled,purpose='material')=>{canvas.dataset.pickMode=String(Boolean(enabled));canvas.dataset.pickPurpose=purpose;canvas.style.cursor=enabled?'crosshair':''},
     replaceSnapshot: next => enqueue(async()=>{
       if(walkData&&(walkData.source_sha256!==next.source_sha256||walkData.geometry_sha256!==next.geometry_sha256)){walkData=null;walk.clear()}

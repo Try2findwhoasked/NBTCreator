@@ -10,6 +10,8 @@ export const suites = {
   'authoring-delegation': [python('-B', 'tests/engine/authoring-delegation.py')],
   'authoring-supervision': [buildWeb, python('-B', 'tests/engine/authoring-supervision.py')],
   'facade-supervision': [buildWeb, python('-B', 'tests/engine/facade-supervision.py')],
+  'authoring-local-trials': [python('-B', 'tests/engine/authoring-local-trials.py')],
+  'semantic-placement': [python('-B', 'tests/engine/semantic-placement.py')],
   'authoring-merge': [python('-B', 'tests/engine/authoring-merge.py')],
   'authoring-review': [buildWeb, python('-B', 'tests/engine/authoring-review.py')],
   'authoring-workflow': [buildWeb, node('tests/desktop/authoring-workflow.mjs')],

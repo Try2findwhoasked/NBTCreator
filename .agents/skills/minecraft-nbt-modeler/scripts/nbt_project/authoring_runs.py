@@ -97,6 +97,36 @@ def open_baseline(workspace, run, *, check_parent=True):
     return working
 
 
+class AuthoringContextReader:
+    """Retain the last verified read-only baseline for a local engine session."""
+    def __init__(self):
+        self.entry = None
+
+    def open(self, workspace, run):
+        binding = run['baseline']
+        if self.entry and self.entry[:2] == (workspace, binding):
+            _, _, working, geometry_sha256 = self.entry
+            try:
+                from nbt_project.web_paths import project_paths
+
+                source = inside(workspace, binding['source'])
+                coordinates = binding.get('coordinates')
+                same_coordinates = not coordinates or bound_file(workspace, coordinates['path']) == working.context_binding[0]
+                managed = (project_paths(source)['version'] / 'model-version.json').is_file()
+                if source == working.source and same_coordinates and managed == bool(working._version_binding):
+                    working._unchanged()
+                    working._assert_parent(working._building)
+                    return working, geometry_sha256
+            except (ValueError, OSError):
+                # Reopen to apply the same failure and replacement rules as a cold request.
+                pass
+            self.entry = None
+        working = open_baseline(workspace, run)
+        geometry_sha256 = working.model.fingerprint()
+        self.entry = (workspace, binding, working, geometry_sha256)
+        return working, geometry_sha256
+
+
 def bind_baseline(workspace, run, request):
     from nbt_agent.authoring_tasks import boxes, new_package
 
@@ -165,7 +195,7 @@ def run_folder(workspace, request):
     return directory
 
 
-def dispatch(workspace, action, request, *, session=None):
+def dispatch(workspace, action, request, *, session=None, context_reader=None):
     from nbt_agent import authoring_tasks
     from nbt_composition import authoring_merge
 
@@ -191,7 +221,9 @@ def dispatch(workspace, action, request, *, session=None):
         if action == 'inspect':
             return inspect_run(workspace, run, request.get('view', 'compact'))
         if action == 'context':
-            return authoring_tasks.package_context(workspace, run, request)
+            return authoring_tasks.package_context(workspace, run, request, reader=context_reader)
+        if action in ('try_edit', 'try_place'):
+            return authoring_tasks.dispatch(workspace, run, action, request)
         if action == 'brief':
             from nbt_agent.authoring_views import projection
             return projection(workspace, folder, run, request)

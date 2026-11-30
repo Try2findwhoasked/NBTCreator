@@ -5,6 +5,7 @@ from pathlib import Path
 from nbt_refine import read_master
 from nbt_assembly import Volume
 from nbt_assets.recipes import translate_operation
+from nbt_geometry.box_selection import bounded_selection, local_selection, selection_contains
 
 ROOT=Path(__file__).resolve().parents[1]
 CATALOG=json.loads((ROOT/'tool-catalog.json').read_text(encoding='utf8'))
@@ -34,7 +35,7 @@ def load_selection(request,snapshot):
     if volume>65536:raise ValueError('自然语言编辑每次选择至多65536格，请缩小选区；不会发送不完整数据')
     return source,source_hash,model,walls,lo,hi,snapshot_hash
 
-def compile_operations(operations,lo,hi,size,overwrite):
+def compile_operations(operations,lo,hi,size,overwrite,selection=None):
     allowed=set(CATALOG['common'])
     if not isinstance(operations,list) or not 1<=len(operations)<=32:raise ValueError('选区编辑须有1～32个工具步骤')
     result=[]
@@ -60,21 +61,31 @@ def compile_operations(operations,lo,hi,size,overwrite):
         if 'overwrite' in CATALOG['tools'][kind][1]:operation['overwrite']=overwrite
         if 'max_writes' in CATALOG['tools'][kind][1]:operation['max_writes']=65536
         operation=translate_operation(operation,lo);operation['write_bounds']=dict(lo=lo,hi=hi,allow_overwrite=overwrite)
+        if selection is not None:
+            operation['write_bounds']['selection'] = selection
         result.append(operation)
     from nbt_detail_control import default_settings,compile_plan
     settings=default_settings();settings['operations']=result;compile_plan(settings,list(size))
     return result
 
-def encode_context(model,walls,lo,hi,*,exact_states=False):
+def encode_context(model,walls,lo,hi,*,exact_states=False,selection=None,geometry_sha256=None):
+    from itertools import product
     from math import prod
     from nbt_model import AIR_NAMES
     from nbt_registry import effective,normalize
-    if prod(b-a+1 for a,b in zip(lo,hi))>65536:
+    volume = prod(b-a+1 for a,b in zip(lo,hi))
+    if volume > 65536:
         raise ValueError('选区至多65536格，请缩小选区')
     palette=[];ids={};runs=[];count=0
-    points=sorted(((p,value) for p,value in model.blocks.items() if all(lo[i]<=p[i]<=hi[i] for i in range(3))),key=lambda pair:(pair[0][1],pair[0][2],pair[0][0]))
+    if volume < len(model.blocks):
+        # Generate points in the same Y/Z/X order used for the sparse scan.
+        yzx = product(*(range(lo[i], hi[i]+1) for i in (1,2,0)))
+        points = (((x,y,z),model.get((x,y,z))) for y,z,x in yzx)
+    else:
+        points = sorted(((p,value) for p,value in model.blocks.items() if all(lo[i]<=p[i]<=hi[i] for i in range(3))),
+                        key=lambda pair:(pair[0][1],pair[0][2],pair[0][0]))
     for p,value in points:
-        if value in AIR_NAMES:continue
+        if value in AIR_NAMES or selection is not None and not selection_contains(selection, p):continue
         if not exact_states:
             name,props=effective(value)
             value=normalize(dict(Name=name,Properties=props))
@@ -83,16 +94,19 @@ def encode_context(model,walls,lo,hi,*,exact_states=False):
         x,y,z=[p[i]-lo[i] for i in range(3)];wall=1 if p in walls else 0;count+=1
         if runs and runs[-1][1:3]==[y,z] and runs[-1][0]+runs[-1][3]==x and runs[-1][4:]==[index,wall]:runs[-1][3]+=1
         else:runs.append([x,y,z,1,index,wall])
-    result=dict(schema_version=1,geometry_sha256=model.fingerprint(),size=[hi[i]-lo[i]+1 for i in range(3)],palette=palette,runs=runs,solid_blocks=count,air_omitted=True)
+    result=dict(schema_version=1,geometry_sha256=geometry_sha256 or model.fingerprint(),size=[hi[i]-lo[i]+1 for i in range(3)],palette=palette,runs=runs,solid_blocks=count,air_omitted=True)
+    if selection is not None:
+        result['shape'] = local_selection(selection, lo)
     if len(runs)>4096 or len(palette)>512 or len(json.dumps(result).encode('utf8'))>128*1024:raise ValueError('选区方块数据过多，请缩小选区；未截断或发送部分数据')
     return result
 
 def dispatch(action,request,snapshot=None):
     source,source_hash,model,walls,lo,hi,snapshot_hash=load_selection(request,snapshot)
+    selection = bounded_selection(request['selection'], [dict(lo=lo, hi=hi)]) if 'selection' in request else None
     if action=='context':
-        result=encode_context(model,walls,lo,hi)
+        result=encode_context(model,walls,lo,hi,selection=selection)
     elif action=='compile':
-        operations=compile_operations(request.get('operations'),lo,hi,model.size,request.get('allow_overwrite',True))
+        operations=compile_operations(request.get('operations'),lo,hi,model.size,request.get('allow_overwrite',True),selection)
         result=dict(operations=operations,source_sha256=source_hash,geometry_sha256=model.fingerprint(),asset_written=False)
     else:raise ValueError('未知选区编辑操作')
     if sha(source)!=source_hash or snapshot and sha(snapshot)!=snapshot_hash:raise ValueError('读取期间源或快照已变化')

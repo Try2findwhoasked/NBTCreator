@@ -24,8 +24,8 @@
 
 1. `authoring.bind_reference` 登记工作区内 PNG 或 JPEG。每张图含 `id`、`path`、`sha256`、`kind`、`role` 和已知 `source`。裁片含 `id`、`role` 和 `[左, 上, 右, 下]` 原图半开像素范围。说明按 `observation`、`proposal`、`assumption` 或 `correction` 登记，校正须附依据。透视图没有尺度标定时只用于解释轮廓和布置。有标定的正交图继续用[三视图](orthographic-reference.md)，并可在 `calibration` 提交经校验的清单路径和哈希。
 2. `authoring.bind_baseline` 冻结完整 SNBT 和源哈希。`spaces` 每项含唯一 `id`、`purpose` 与 `box`，建议同时交代用途所需的主件、配套和站位。`interfaces` 用 `id`、`box` 和两个空间 ID 指定共享接点。采用已有规划时传 `layout` 的路径和哈希。通路、禁改和预算沿用源建筑有效坐标上下文，普通独立整栋须有可验证的 `start` 和 `targets`。如无相邻坐标文件，在 `coordinates` 传入工作区内的文件路径和哈希。
-3. 领取 `root` 后用 `authoring.issue` 把区域分给二级。二级可用一次命令签发多个三级工作包。每个叶子有独立写区，使用 `lo` 和 `hi` 的全局整数 XYZ，含两端。默认读区在写区外扩一格，并继承上级授权。可显式扩大读区以覆盖接口两侧。写区和保护不可越过上级，兄弟包的读区可交叠。
-4. 每个叶子登记带 `id`、`position` 和 `intent` 的构件。`reference_refs` 可引用 `图片ID:裁片ID`，`expected_views` 保留必看机位。`authoring.context` 返回页内调色板、墙层、全局 `origin` 和 `page_receipt`。只在页内把未列出的坐标解释为空气。提交时传 `read_sha256`、必要 `page_receipts`、逐件结果和 `{pos,before:[state,wall],after:[state,wall]}` 补丁。空气用 `["minecraft:air",false]`。
+3. 领取 `root` 后用 `authoring.issue` 把区域分给二级。二级可用一次命令签发多个三级工作包。每个叶子有独立写区，使用 `lo` 和 `hi` 的全局整数 XYZ，含两端。默认读区在写区外扩一格，并继承上级授权。可显式扩大读区以覆盖接口两侧。写区和保护不可越过上级，兄弟包的读区可交叠。三级可附加 write_selection。include 和 exclude 各接受至多 32 个盒。实际可写格是 include 的并集扣除 exclude，每个盒都必须落在一个授权写盒内。折形走廊或要保留门槛的墙面可以用这项限制，读区仍能覆盖支点和净空。
+4. 每个叶子登记带 `id`、`position` 和 `intent` 的构件。`reference_refs` 可引用 `图片ID:裁片ID`，`expected_views` 保留必看机位。`authoring.context` 返回页内调色板、墙层、全局 `origin` 和 `page_receipt`。只在页内把未列出的坐标解释为空气。用 page 读取一个页，或用 pages 一次读取至多八个不同的页，依原顺序返回 contexts。两种请求的页回执相同。MCP 在同一只读工作进程复用上次已校验的基线。提交时传 `read_sha256`、必要 `page_receipts`、逐件结果和 `{pos,before:[state,wall],after:[state,wall]}` 补丁。空气用 `["minecraft:air",false]`。
 5. 二级用 `authoring.report_region` 汇报覆盖和阻塞，仅引用本区叶子候选。二级制作的区域几何也通过独立叶子提交。叶子需要缩小读取页或返工时，二级可用 `authoring.reissue` 保留 ID 重新签发，生成新修订与邀请。父制作版已前进时，从当前制作版另建尝试并重签。
 
 ## 角色会话
@@ -415,6 +415,63 @@ mise run nbt -- machine --package-session <宿主会话文件> --request <任务
 复验结果随候选和制作版记录保存。返回 `DETAIL_CHECK_FAILED` 时可按附带字段定位缺少的方块、托件失去的接面或实际挡住通道及玻璃的位置。读区变化按既有重签发流程处理。声明检查用于静态几何确认，候选的视觉审阅仍使用绑定的同机位图像。
 
 制作批次中的「包内监理」显示当前已核验候选的改动格数。展开「细节证据」可以按区域查看轮廓状态、三个频带的差值与覆盖，以及比较使用的目标类型。引用图、候选源或报告失效时，面板将其标为证据变化。正式提交后的制作版仍可查当时的复验证据。
+
+## 三级批量试摆和知识检查
+
+领取叶子工作包并读取必需的 `authoring.context` 页后，用 `authoring.try_edit` 试摆一组相邻构件。传 `read_sha256`、`page_receipts` 和 `edit_groups`。每组的 `write_box` 是简报中写盒的零基编号。操作坐标相对该写盒的 `lo`，两端都包含。多组按提交次序执行，一次最多 8 组、共 32 个操作。支持 `box`、`frame`、`replace` 和带内联调色板的 `paste_component`，字段见 `capabilities --operation <kind>`。用 `box` 和 `state: "air"` 开洞，用 `classification` 指定墙层或主体。
+
+```json
+{
+  "edit_groups": [{
+    "write_box": 0,
+    "operations": [
+      {"kind":"frame","lo":[0,0,0],"hi":[6,3,0],"state":"stripped_spruce_wood","classification":"wall"},
+      {"kind":"box","lo":[1,1,0],"hi":[5,2,0],"state":"air"},
+      {"kind":"box","lo":[1,1,1],"hi":[5,2,1],"state":"light_blue_stained_glass","classification":"wall"}
+    ]
+  }]
+}
+```
+
+试摆从冻结源执行，不写制作版。返回净变更格数、少量实际差异样本、知识检查结果及阻塞。需要更少或更多样本时传 `sample_limit`，范围为 0～8，默认 4。依据 `blockers` 调整操作后再试摆。提交时用 `edit_groups` 和可提交试摆的 `trial_sha256` 代替 `patches`，仍传逐件报告与页回执。引擎重算精确补丁，确认它与同一工作包修订及租约中的试摆一致。逐格补丁提交仍可用。试摆回执由本次调用返回，遇到上级才能处理的阻塞时随交接转发。
+
+需要追踪知识要求时，一级先在外部检索工作流中选定[参考集合](reference-retrieval.md#无界面接口)，向二级签发时在区域规格中传 `knowledge_bundle: {workflow,id,sha256}`。二级在叶子规格中写入 `knowledge_checks`，每项含唯一 `id`、集合内的 `citation`（如 `R1`）、包内 `component_id` 和本次要落实的 `instruction`。用以下一种证据绑定实际结果。
+
+- `cells` 填 1～32 个 `{pos,value:[state,wall]}`，全局坐标须在该包的必读页中。引擎按实际候选核对状态和墙层，回执分别给出通过状态、实际变化格数及少量失败格点。即使采用逐格补丁，任何未满足的格点要求也会阻止提交。
+- `view` 指定 `expected_views` 中的一项。试摆和候选保持 `pending_visual`，要求会随固定机位进入一级审阅包。上级打开前后实图后记录所见。
+
+叶子简报只展开本包选中的摘录。二级反馈可用候选哈希核对结果和来源，编入区域回执。引擎在提交和合模时复核集合及来源。格点通过说明签发人指定的状态条件已满足。整体构造意图继续由固定机位审阅确认。
+
+## 按空间关系摆放家具
+
+三级工作包可以一次试摆桌椅、书架和桌面物件。按 `authoring.brief` 领取构件 ID，用 `authoring.context` 取得必读页回执。将同一个 `read_sha256`、`page_receipts` 和下列形式的 `plan` 传给 `authoring.try_place`。
+
+```json
+{
+  "surfaces": [
+    {"id":"floor","lo":[2,0,1],"hi":[7,0,5],"face":"up"},
+    {"id":"north-wall","lo":[9,1,0],"hi":[11,4,0],"face":"south"}
+  ],
+  "items": [
+    {"id":"desk","object":{"kind":"table","size":[3,2,3],"style":"open","material":"spruce_planks","accent":"dark_oak_planks"},"relation":{"kind":"on","target":"floor"},"near":[4,2,3]},
+    {"id":"seat","object":{"state":"spruce_stairs[facing=north]"},"relation":{"kind":"at_use_side","target":"desk","gap":1}},
+    {"id":"light","object":{"state":"sea_lantern"},"relation":{"kind":"on","target":"desk"}},
+    {"id":"books","object":{"kind":"shelf","size":[3,4,3],"material":"dark_oak_planks","accent":"bookshelf"},"relation":{"kind":"against","target":"north-wall"}}
+  ]
+}
+```
+
+坐标是全局 XYZ，搜索盒两端均包含，必须完整落在同一个必读页内。`on` 支持向上的宿主面及前面已摆好的对象顶部。`against` 让对象背面贴向指定墙面，底部仍须落在真实承托上。`at_use_side` 用目标的正面方向选择位置，再把摆件转向目标，`gap` 可留 0～3 格。单格方块用规范朝南的对象正面声明状态，试摆时会一起旋转方块属性。例如楼梯椅背在规范状态中应朝北。`near` 用于偏好一个候选中心。
+
+回执最多给每件摆件两个替代位置，并说明跳过的占用等原因。搜索按数组顺序，后续构件放不下时会尝试前序构件的备选点。给定前序布置，每件最多检查 256 个整数位置，并最多保留 3 个可行位置。整组最多检查 2048 个位置。搜索受限时可调整 `near` 或关系再试。引擎核对半格接触、授权范围、写入预算、保留空间和已有静态通路。未知形状或实际接触缺失会阻塞。普通灯笼、栅栏等目前无法作为精确贴合的摆件使用。回执仍须经过合模和真实看图，现场交互和方块更新另验。
+
+`ready_to_submit=true` 时，把同一 `plan` 与 `trial_sha256` 连同读页回执传给 `authoring.submit`，使用稳定写请求 ID。引擎按同一冻结源和租约重新计算补丁和构件回执。`patches` 与 `components` 用于传统逐格提交，语义提交时省略。二级可在子包反馈中查看真实位置、关系和接触数。
+
+## 承托、接缝和路线复验
+
+签发三级包时可登记 16 项 contact_checks。每项有 id、face、first、second 和 min_half_faces。两个全局 XYZ 格须在必读页中，并沿 face 直接相邻。桌脚承托用 face=down，窗套可用水平朝向。接触面数为 0 至 4，每个面占四分之一格面积。将最低面数设为 0 可记录允许留缝的状态。未知碰撞仍会阻塞。试摆、提交和合模都按实际候选计算，经核验后可在子包反馈中查两侧坐标、状态和接触量。
+
+一级如遇合模通路失败，可用 authoring.plan_merge 传 diagnose_routes=true。回执尝试验证恢复哪些改点可让失败的声明路线重新通过，并指出坐标和工作包。诊断只分析当前失败路线，最多复跑 12 次。修订后的候选仍须重新合模并用共同机位看图。
 
 ## 合模、渲染与发布
 

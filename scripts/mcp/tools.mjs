@@ -13,7 +13,7 @@ const machineMethods = new Set([
   'annotation-tasks.create', 'annotation-tasks.update', 'annotation-tasks.merge',
   'authoring.create', 'authoring.inspect', 'authoring.brief', 'authoring.block_state', 'authoring.report_region',
   'authoring.bind_reference', 'authoring.bind_baseline', 'authoring.issue', 'authoring.reissue', 'authoring.claim',
-  'authoring.heartbeat', 'authoring.release', 'authoring.context', 'authoring.submit', 'authoring.plan_merge',
+  'authoring.heartbeat', 'authoring.release', 'authoring.context', 'authoring.try_edit', 'authoring.try_place', 'authoring.submit', 'authoring.plan_merge',
   'authoring.save_draft', 'authoring.prepare_review', 'authoring.record_observation'
 ])
 const scopeFields = new Set(['batch_id', 'run_id', 'package_id', 'parent_id', 'package_revision', 'lease_token', 'fence'])
@@ -44,6 +44,7 @@ function validate(schema, input, label = 'arguments') {
 
 export async function createTools({ workspace, workspaceAlias, profile, allowWrite, sessionPath, startupSignal }) {
   const index = new Map()
+  let engine
   const machine = [engineScript('nbt_machine.py'), '--workspace', workspace,
     ...(sessionPath ? ['--package-session', sessionPath] : [])]
   const dependencyProbe = await runPython(workspace, ['-P', '-c', 'import json, numpy, PIL, nbtlib; print(json.dumps({"ready": True}))'],
@@ -72,7 +73,7 @@ export async function createTools({ workspace, workspaceAlias, profile, allowWri
     if (!machineMethods.has(name) || definition.mutation && !allowWrite && !desktopModelWrite) continue
     const fields = Object.fromEntries(Object.entries(definition.fields)
       .filter(([key]) => !sessionPath || !scopeFields.has(key))
-      .map(([key, type]) => [key, { type }]))
+      .map(([key, type]) => [key, schema.data.schemas?.[definition.field_schemas?.[key]] ?? { type }]))
     const required = definition.required.filter(key => Object.hasOwn(fields, key))
     if (definition.mutation) {
       fields.request_id = { type: 'string', pattern: '^[A-Za-z0-9_-]{16,128}$' }
@@ -86,7 +87,15 @@ export async function createTools({ workspace, workspaceAlias, profile, allowWri
         if (Buffer.byteLength(JSON.stringify(input)) > 2 * 1024 * 1024) {
           throw failure('REQUEST_TOO_LARGE', 'machine 请求超过 2 MiB')
         }
-        const { data } = await runPython(workspace, [...machine, '--request', '-'], { input, signal })
+        let data
+        if (name === 'authoring.context') {
+          engine ??= createEngineSession({ workspace, python, packageSession: sessionPath })
+          const response = await engine.request('authoring_context', input, { signal })
+          if (!response.ok) throw failure(response.code, response.error)
+          data = response.result
+        } else {
+          ({ data } = await runPython(workspace, [...machine, '--request', '-'], { input, signal }))
+        }
         if (data.protocol_version !== 1 || data.request_id !== (request_id ?? null) || typeof data.ok !== 'boolean') {
           throw failure('INVALID_ENGINE_RESPONSE', 'machine 回执缺少有效版本或请求编号')
         }
@@ -95,7 +104,6 @@ export async function createTools({ workspace, workspaceAlias, profile, allowWri
       })
   }
 
-  let engine
   if (!sessionPath) {
     const retrievalNames = profile === 'desktop' || allowWrite ? ['search', 'source', 'bundle', 'read'] : ['search', 'source', 'read']
     for (const action of retrievalNames) {

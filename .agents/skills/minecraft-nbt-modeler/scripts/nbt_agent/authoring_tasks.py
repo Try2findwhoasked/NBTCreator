@@ -7,6 +7,7 @@ from nbt_agent import protocol
 from nbt_composition.object_scene import inside
 from nbt_composition.working_model import point, value_at
 from nbt_model import AIR_NAMES
+from nbt_geometry.box_selection import bounded_selection, selection_contains
 from nbt_project.authoring_runs import check_references, check_revision, identifier, open_baseline
 from nbt_selection_edit import encode_context
 
@@ -77,7 +78,7 @@ def issue_package(workspace, run, request):
     issued = []
     component_ids = {row['id'] for package in run['packages'].values() for row in package.get('components', [])}
     for spec in raw:
-        fields(spec, 'id write_boxes read_boxes protected_boxes components expected_views interfaces reference_refs goal required_checks required_pages detail_checks')
+        fields(spec, 'id write_boxes read_boxes protected_boxes components expected_views interfaces reference_refs goal required_checks required_pages knowledge_bundle knowledge_checks write_selection contact_checks detail_checks')
         key = identifier(spec['id'])
         if key in run['packages']:
             protocol.error('PACKAGE_EXISTS', '工作包 ID 已存在', details={'id': key})
@@ -88,6 +89,11 @@ def issue_package(workspace, run, request):
             for sibling in siblings:
                 if any(overlaps(box, other) for other in sibling['write_boxes']):
                     protocol.error('WRITE_SCOPE_OVERLAP', '兄弟包的写区相交', details={'other': sibling['id'], 'box': box})
+        write_selection = None
+        if 'write_selection' in spec:
+            if parent['depth'] != 2:
+                raise ValueError('只有三级工作包可细化可写选区')
+            write_selection = bounded_selection(spec['write_selection'], write)
         default_read = [dict(lo=[max(a - 1, 0) for a in box['lo']],
                              hi=[min(b + 1, limit) for b, limit in zip(box['hi'], model_box['hi'])]) for box in write]
         read = boxes(spec.get('read_boxes', default_read), parent['read_boxes'])
@@ -121,12 +127,22 @@ def issue_package(workspace, run, request):
             component_id = identifier(component['id'])
             if (component_id in component_ids or not component['intent'].strip() or
                     type(component.get('required', True)) is not bool or
-                    not any(inside(point(component['position']), box) for box in write)):
+                    not any(inside(point(component['position']), box) for box in write) or
+                    write_selection is not None and not selection_contains(write_selection, component['position'])):
                 raise ValueError('构件 ID 须唯一且须标明用途及写区内的位置')
             component_ids.add(component_id)
+        from nbt_agent.authoring_knowledge import delegated_knowledge
+        knowledge = delegated_knowledge(workspace, parent, spec, components, views, [read[page] for page in pages])
         new = new_package(key, parent, run['baseline'], write, read, protected,
                           components=components, interfaces=interfaces, expected_views=views,
-                          reference_refs=refs, goal=goal, required_checks=checks, required_pages=pages)
+                          reference_refs=refs, goal=goal, required_checks=checks, required_pages=pages, **knowledge)
+        if write_selection is not None:
+            new['write_selection'] = write_selection
+        if 'contact_checks' in spec:
+            if parent['depth'] != 2:
+                raise ValueError('仅可为第三级工作包登记接触检查')
+            from nbt_agent.authoring_contacts import bind_contacts
+            new['contact_checks'] = bind_contacts(spec['contact_checks'], [read[page] for page in pages], identifier)
         if 'detail_checks' in spec:
             from nbt_building.detail_requirements import compile_detail_checks
             if parent['depth'] != 2:
@@ -169,10 +185,12 @@ def reissue_package(workspace, run, request):
 
 
 def read_fingerprint(package):
-    values = [package['id'], package['revision'], package['source_binding'], package['read_boxes']]
+    binding = [package['id'], package['revision'], package['source_binding'], package['read_boxes']]
+    if 'write_selection' in package:
+        binding.append(package['write_selection'])
     if package.get('detail_checks'):
-        values.append(package['detail_checks'])
-    return protocol.fingerprint('authoring_context', values)
+        binding.append(package['detail_checks'])
+    return protocol.fingerprint('authoring_context', binding)
 
 
 def page_proof(package, read_sha256, page, content_sha256):
@@ -180,16 +198,11 @@ def page_proof(package, read_sha256, page, content_sha256):
     return hmac.new(package['read_key'].encode('ascii'), protocol.canonical(payload), hashlib.sha256).hexdigest()
 
 
-def package_context(workspace, run, request):
-    package = owned(run, request)
-    check_references(workspace, run)
-    working = open_baseline(workspace, run)
-    page = request.get('page', 0)
-    if not 0 <= page < len(package['read_boxes']):
-        raise ValueError('读取页超出工作包范围')
+def encode_page(package, working, geometry_sha256, page, read_sha256):
     box = package['read_boxes'][page]
     try:
-        summary = encode_context(working.model, working.walls, box['lo'], box['hi'], exact_states=True)
+        summary = encode_context(working.model, working.walls, box['lo'], box['hi'],
+                                 exact_states=True, geometry_sha256=geometry_sha256)
     except ValueError as exc:
         axis = max(range(3), key=lambda i: box['hi'][i] - box['lo'][i])
         middle = (box['lo'][axis] + box['hi'][axis]) // 2
@@ -197,14 +210,33 @@ def package_context(workspace, run, request):
         second = dict(lo=list(box['lo']), hi=list(box['hi']))
         first['hi'][axis], second['lo'][axis] = middle, middle + 1
         protocol.error('CONTEXT_LIMIT', str(exc), details={'page': page, 'box': box, 'suggested_boxes': [first, second]})
-    working._unchanged()
-    read_sha256 = read_fingerprint(package)
     selection_sha256 = protocol.fingerprint('selection', [box, summary])
     receipt = dict(page=page, content_sha256=selection_sha256,
                    proof=page_proof(package, read_sha256, page, selection_sha256)) if package.get('read_key') else None
     return dict(package_id=package['id'], package_revision=package['revision'], page=page, pages=len(package['read_boxes']),
                 box=box, origin=box['lo'], read_sha256=read_sha256, page_receipt=receipt, selection=summary,
                 payload_bytes=len(protocol.canonical(summary)), size=list(working.model.size))
+
+def package_context(workspace, run, request, *, reader=None):
+    package = owned(run, request)
+    check_references(workspace, run)
+    batch = 'pages' in request
+    pages = request['pages'] if batch else [request.get('page', 0)]
+    if (batch and 'page' in request or not 1 <= len(pages) <= 8
+            or any(type(page) is not int or not 0 <= page < len(package['read_boxes']) for page in pages)
+            or len(set(pages)) != len(pages)):
+        raise ValueError('请选择一个读取页或至多八个不同的授权页')
+    working, geometry_sha256 = reader.open(workspace, run) if reader else (open_baseline(workspace, run), None)
+    if batch and geometry_sha256 is None:
+        geometry_sha256 = working.model.fingerprint()
+    read_sha256 = read_fingerprint(package)
+    contexts = [encode_page(package, working, geometry_sha256, page, read_sha256) for page in pages]
+    working._unchanged()
+    protocol.check_lease(package, request, required=True)
+    if batch:
+        return dict(package_id=package['id'], package_revision=package['revision'],
+                    read_sha256=read_sha256, contexts=contexts)
+    return contexts[0]
 
 
 def verify_pages(package, request):
@@ -226,32 +258,25 @@ def check_scope(package, position):
     details = {'package_id': package['id'], 'pos': list(position)}
     if not any(inside(position, box) for box in package['write_boxes']):
         protocol.error('WRITE_OUT_OF_SCOPE', '补丁坐标超出工作包写区', details=dict(details, write_boxes=package['write_boxes']))
+    if 'write_selection' in package and not selection_contains(package['write_selection'], position):
+        protocol.error('WRITE_OUT_OF_SCOPE', '补丁坐标超出工作包的可写选区', details=details)
     if any(inside(position, box) for box in package['protected_boxes']):
         protocol.error('PROTECTED_POSITION', '补丁触及上级保护位置', details=details)
 
 
-def submit_patch(workspace, run, request):
+def candidate_source(workspace, run, request):
     package = owned(run, request)
     if package['depth'] != 3 or package['status'] != 'in_progress':
-        protocol.error('PACKAGE_PHASE_CONFLICT', '只有已领取的第三级工作包可提交候选')
+        protocol.error('PACKAGE_PHASE_CONFLICT', '只有已领取的第三级工作包可试摆或提交候选')
     if request['read_sha256'] != read_fingerprint(package):
         protocol.error('READ_BINDING_CHANGED', '局部读取指纹与当前工作包不一致')
     verify_pages(package, request)
-    working = open_baseline(workspace, run)
-    patches = request['patches']
-    if not 1 <= len(patches) <= min(32768, working.limits['max_written_positions']):
-        protocol.error('WRITE_BUDGET', '候选补丁行数超出写入上限或为空')
-    completed = request['components']
-    for row in completed:
-        fields(row, 'id status contacts feet views notes')
-    if (len(completed) != len(package['components']) or
-            {row['id'] for row in completed} != {row['id'] for row in package['components']} or
-            any(row['status'] not in ('complete', 'deferred') for row in completed)):
-        raise ValueError('须逐项回传已登记的构件完成情况')
-    required = {row['id'] for row in package['components'] if row.get('required', True)}
-    missing = [row['id'] for row in completed if row['status'] == 'deferred' and row['id'] in required]
-    if missing:
-        protocol.error('REQUIRED_COMPONENT_DEFERRED', '必做构件缺少回传', details={'components': missing})
+    return package, open_baseline(workspace, run)
+
+
+def apply_candidate_patch(workspace, package, working, patches):
+    if len(patches) > min(32768, working.limits['max_written_positions']):
+        protocol.error('WRITE_BUDGET', '候选补丁行数超出写入上限')
     positions = set()
     for row in patches:
         fields(row, 'pos before after')
@@ -264,12 +289,71 @@ def submit_patch(workspace, run, request):
                     type(pair[1]) is not bool or (pair[0] in AIR_NAMES and pair != ['minecraft:air', False])):
                 raise ValueError('补丁值须为 [方块状态, 墙层]，空气为 [minecraft:air, false]')
         positions.add(pos)
-    from nbt_composition.change_policy import ChangePolicyError
-    before = working.model
-    try:
+    if patches:
         working.patch(patches)
+    from nbt_agent.authoring_contacts import evaluate_contacts
+    from nbt_agent.authoring_knowledge import evaluate
+    return evaluate(workspace, package, working, patches), evaluate_contacts(package, working)
+
+
+def evaluate_patch(workspace, package, working, patches):
+    from nbt_composition.change_policy import ChangePolicyError
+    try:
+        return apply_candidate_patch(workspace, package, working, patches)
     except ChangePolicyError as exc:
         protocol.error(exc.kind, str(exc), details={'total': exc.total, 'positions': list(exc.positions)[:32]})
+
+
+def submit_patch(workspace, run, request):
+    package, working = candidate_source(workspace, run, request)
+    before = working.model
+    provided = set(request) & {'patches', 'components', 'edit_groups', 'plan', 'trial_sha256'}
+    placement_receipt = None
+    if provided == {'plan', 'trial_sha256'}:
+        from nbt_agent.authoring_placement import evaluate
+        proof = request['trial_sha256']
+        if len(proof) != 64 or any(c not in '0123456789abcdef' for c in proof):
+            protocol.error('INVALID_REQUEST', 'trial_sha256 须使用试摆返回的 SHA256')
+        patches, placement_receipt = evaluate(workspace, package, working, request)
+        if not placement_receipt['ready_to_submit']:
+            protocol.error('PLACEMENT_BLOCKED', '摆放预检未通过', details=placement_receipt)
+        if not hmac.compare_digest(proof, placement_receipt['trial_sha256']):
+            protocol.error('PLACEMENT_TRIAL_CHANGED', '摆放计划、冻结源或租约已变化，请重新试摆')
+        placed_ids = {row['id'] for row in placement_receipt['placements']}
+        completed = [dict(id=row['id'], status='complete' if row['id'] in placed_ids else 'deferred')
+                     for row in package['components']]
+    elif provided == {'edit_groups', 'components', 'trial_sha256'}:
+        from nbt_agent.authoring_trials import operation_patches, trial_fingerprint
+        patches = operation_patches(package, working, request['edit_groups'])
+        proof = request['trial_sha256']
+        if not proof.isascii() or not hmac.compare_digest(proof, trial_fingerprint(package, request, patches)):
+            protocol.error('TRIAL_CHANGED', '局部操作的结果或租约已变化，请重新试摆')
+        completed = request['components']
+    elif provided == {'patches', 'components'}:
+        patches, completed = request['patches'], request['components']
+    else:
+        protocol.error('INVALID_REQUEST', '请选择逐格补丁、局部操作或语义摆放的一组提交字段')
+    for row in completed:
+        fields(row, 'id status contacts feet views notes')
+    if (len(completed) != len(package['components']) or
+            {row['id'] for row in completed} != {row['id'] for row in package['components']} or
+            any(row['status'] not in ('complete', 'deferred') for row in completed)):
+        raise ValueError('须逐项回传已登记的构件完成情况')
+    required = {row['id'] for row in package['components'] if row.get('required', True)}
+    missing = [row['id'] for row in completed if row['status'] == 'deferred' and row['id'] in required]
+    if missing:
+        protocol.error('REQUIRED_COMPONENT_DEFERRED', '必做构件缺少回传', details={'components': missing})
+    if not patches:
+        protocol.error('WRITE_BUDGET', '候选补丁为空')
+    if placement_receipt is None:
+        knowledge, contacts = evaluate_patch(workspace, package, working, patches)
+    else:
+        knowledge = placement_receipt.get('knowledge')
+        contacts = placement_receipt.get('contacts', [])
+    if any(row['status'] != 'passed' for row in contacts):
+        protocol.error('CONTACT_CHECK_FAILED', '候选的实际半格接触未满足要求', details={'contacts': contacts})
+    if knowledge and any(row['status'] == 'failed' for row in knowledge['checks']):
+        protocol.error('KNOWLEDGE_CHECK_FAILED', '候选的方块或墙层未满足包内知识要求', details=knowledge)
     from nbt_agent.authoring_supervision import verify_submission
     supervision = verify_submission(workspace, package, request, patches)
     from nbt_building.detail_requirements import enforce_detail_checks
@@ -278,7 +362,7 @@ def submit_patch(workspace, run, request):
     from nbt_building.stair_states import enforce_stair_updates
     from nbt_building.wall_states import enforce_wall_updates
     from nbt_connections import enforce_fence_updates, enforce_pane_updates
-    origins = dict.fromkeys(positions, package['id'])
+    origins = dict.fromkeys((point(row['pos']) for row in patches), package['id'])
     stairs = enforce_stair_updates(before, working.model, origins, read_boxes=package['read_boxes'])
     detail_checks = enforce_detail_checks(package, before, working.model,start=working.context.get('start'))
     panes = enforce_pane_updates(before, working.model, origins, read_boxes=package['read_boxes'])
@@ -306,10 +390,17 @@ def submit_patch(workspace, run, request):
         candidate['detail_bearing'] = bearing
     if fixtures:
         candidate['fixture_support'] = fixtures
+    if placement_receipt is not None:
+        candidate['placement'] = placement_receipt
+    if contacts:
+        candidate['contacts'] = contacts
+    if knowledge:
+        candidate['knowledge'] = knowledge
     checksum = protocol.fingerprint('patch_candidate', candidate)
+    protocol.check_lease(package, request, required=True)
     package.update(status='submitted', candidate=candidate, candidate_sha256=checksum)
     package.pop('lease', None)
-    result = dict(package_id=package['id'], status='submitted', candidate_sha256=checksum, changed_positions=len(positions))
+    result = dict(package_id=package['id'], status='submitted', candidate_sha256=checksum, changed_positions=len(patches))
     if supervision:
         result['supervision'] = supervision
     if detail_checks:
@@ -326,6 +417,10 @@ def submit_patch(workspace, run, request):
         result['detail_bearing'] = bearing
     if fixtures:
         result['fixture_support'] = fixtures
+    if contacts:
+        result['contacts'] = contacts
+    if knowledge:
+        result['knowledge'] = knowledge
     return result
 
 
@@ -340,6 +435,12 @@ def dispatch(workspace, run, action, request):
         return issue_package(workspace, run, request) if action == 'issue' else reissue_package(workspace, run, request)
     if action == 'submit':
         return submit_patch(workspace, run, request)
+    if action == 'try_edit':
+        from nbt_agent.authoring_trials import preview
+        return preview(workspace, run, request)
+    if action == 'try_place':
+        from nbt_agent.authoring_placement import preview
+        return preview(workspace, run, request)
     package = run['packages'].get(request['package_id'])
     if package is None:
         protocol.error('PACKAGE_NOT_FOUND', '工作包不存在')
